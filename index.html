@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GP Trade Hunter</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1511'/%3E%3Cpath d='M6 22 L13 14 L18 18 L26 9' stroke='%2334d399' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0b1511; --panel:#111d18; --line:#1f2f28; --text:#e6efe9; --muted:#8fa69b; --green:#34d399; --red:#f87171; --amber:#fbbf24; --blue:#60a5fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  header { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  h1 { font-size:17px; margin:0 8px 0 0; }
+  button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; }
+  button.primary { background:var(--green); color:#04110c; border-color:var(--green); font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  .chip { padding:4px 9px; border-radius:999px; font-size:12px; }
+  .chip[aria-pressed="true"] { background:#173b2d; border-color:var(--green); color:var(--green); }
+  .tfs { display:flex; flex-wrap:wrap; gap:6px; }
+  #progress { color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns: minmax(320px, 420px) 1fr; gap:12px; padding:12px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .summary { display:flex; flex-wrap:wrap; gap:8px 16px; font-size:13px; color:var(--muted); }
+  .summary b { color:var(--text); }
+  .group-title { margin:14px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .row { display:block; width:100%; text-align:left; margin:6px 0; padding:9px 10px; border-radius:10px; }
+  .row.active { border-color:var(--green); }
+  .row .top { display:flex; justify-content:space-between; gap:8px; }
+  .row .sym { font-weight:600; }
+  .long { color:var(--green); } .short { color:var(--red); }
+  .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-right:4px; }
+  .b-zone { color:var(--green); border-color:#1e5c44; } .b-appr { color:var(--amber); border-color:#5c4a1e; } .b-thru { color:var(--blue); border-color:#1e3e5c; }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  .bonus-on { color:var(--green); } .bonus-off { color:var(--muted); }
+  #chartWrap { height: calc(100vh - 150px); min-height: 460px; }
+  @media (max-width: 900px) { #chartWrap { height: 70vh; } }
+  #tv { width:100%; height:100%; }
+  .checks li { margin:3px 0; } .pass { color:var(--green); } .fail { color:var(--red); }
+  .toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
+  select { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px; }
+  .note { font-size:12px; color:var(--muted); margin-top:8px; }
+  .err { color:var(--amber); }
+  a { color:var(--green); }
+</style>
+</head>
+<body>
+<header>
+  <h1>GP Trade Hunter</h1>
+  <button id="scanBtn" class="primary">Scan market</button>
+  <button id="stopBtn" hidden>Stop</button>
+  <div class="tfs" id="tfToggles" aria-label="Entry timeframes to scan"></div>
+  <span id="progress"></span>
+</header>
+<main>
+  <section>
+    <div class="panel">
+      <div class="summary" id="summary">Press Scan market. Scans run only while this page is open.</div>
+      <div id="errors" class="note"></div>
+    </div>
+    <div id="list"></div>
+  </section>
+  <section>
+    <div class="panel" id="detail"><span class="muted">Select an alert to see why it qualified.</span></div>
+    <div class="panel" style="margin-top:12px">
+      <div class="toolbar">
+        <strong id="chartTitle">BTCUSDT</strong>
+        <select id="chartTf" aria-label="Chart timeframe"></select>
+        <a id="tvLink" target="_blank" rel="noopener" class="small">Open in TradingView</a>
+      </div>
+      <div id="chartWrap"><div id="tv"></div></div>
+    </div>
+  </section>
+</main>
+<script src="https://s3.tradingview.com/tv.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

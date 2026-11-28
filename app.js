@@ -1,0 +1,245 @@
+/* GP Trade Hunter — Phase 1 app. Talks to Bybit's public API straight from the browser. */
+(function () {
+  "use strict";
+  const G = window.GPEngine;
+  const API = "https://api.bybit.com/v5/market/";
+  const STORE = "gpth-v1";
+  const CONCURRENCY = 8;
+  const CHART_TF = [["30m", "30"], ["1H", "60"], ["2H", "120"], ["3H", "180"], ["4H", "240"], ["6H", "360"], ["8H", "480"], ["12H", "720"], ["16H", "960"], ["Daily", "D"], ["2D", "2D"], ["Weekly", "W"]];
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- Saved state ----------
+  function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
+  function save() { try { localStorage.setItem(STORE, JSON.stringify(state.saved)); } catch { /* storage full or blocked */ } }
+  const state = { saved: load(), running: false, abort: null, selected: null, rawCache: new Map() };
+  state.saved.enabled ??= G.PRESETS.filter((p) => p.on).map((p) => p.entry);
+  state.saved.chart ??= { symbol: "BTCUSDT", tf: "4H" };
+
+  // ---------- Bybit ----------
+  async function bybit(path, signal) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let res;
+      try { res = await fetch(API + path, { signal, credentials: "omit" }); }
+      catch (e) { if (signal?.aborted) throw e; if (attempt === 3) throw new Error("Can't reach Bybit from this browser"); await sleep(800 * (attempt + 1)); continue; }
+      if (res.status === 429 || res.status === 403) { await sleep(1500 * (attempt + 1)); continue; }
+      if (!res.ok) throw new Error(`Bybit HTTP ${res.status}`);
+      const body = await res.json();
+      if (body.retCode === 10006) { await sleep(1500 * (attempt + 1)); continue; } // rate limit
+      if (body.retCode !== 0) throw new Error(`Bybit: ${body.retMsg || body.retCode}`);
+      return body;
+    }
+    throw new Error("Bybit rate limit — try again shortly");
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function universe(signal) {
+    const valid = new Map(); let cursor = "";
+    for (let page = 0; page < 10; page++) {
+      const b = await bybit(`instruments-info?category=linear&limit=1000${cursor ? "&cursor=" + encodeURIComponent(cursor) : ""}`, signal);
+      for (const i of b.result.list) if (i.status === "Trading" && i.contractType === "LinearPerpetual" && i.quoteCoin === "USDT") valid.set(i.symbol, +i.priceFilter.tickSize);
+      cursor = b.result.nextPageCursor; if (!cursor) break;
+    }
+    const t = await bybit("tickers?category=linear", signal);
+    return t.result.list.filter((x) => valid.has(x.symbol)).map((x) => ({ symbol: x.symbol, turnover: +x.turnover24h, tick: valid.get(x.symbol) }))
+      .sort((a, b) => b.turnover - a.turnover);
+  }
+
+  async function fetchNative(symbol, intervals, signal, extra = "") {
+    const out = { rows: {}, now: 0 };
+    for (const iv of intervals) {
+      const b = await bybit(`kline?category=linear&symbol=${symbol}&interval=${iv}&limit=${G.FETCH_LIMIT[iv]}${extra}`, signal);
+      out.rows[iv] = b.result.list; out.now = Math.max(out.now, b.time);
+    }
+    return out;
+  }
+  const IV_MS = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, "D": 864e5, "W": 6048e5 };
+  function parseAll(rows, now) { const n = {}; for (const iv in rows) n[iv] = G.parseBybit(rows[iv], IV_MS[iv], now); return n; }
+
+  async function pool(items, worker, signal, onDone) {
+    let next = 0, done = 0;
+    async function run() { while (next < items.length) { if (signal.aborted) return; const it = items[next++]; await worker(it); onDone(++done); } }
+    await Promise.all(Array.from({ length: CONCURRENCY }, run));
+  }
+
+  // ---------- Scan ----------
+  async function scan() {
+    if (state.running) return;
+    const presets = G.PRESETS.filter((p) => state.saved.enabled.includes(p.entry));
+    if (!presets.length) { $("progress").textContent = "Switch on at least one timeframe."; return; }
+    const ctl = new AbortController(); state.abort = ctl; state.running = true; uiRunning(true);
+    const tfs = new Set(); presets.forEach((p) => [p.entry, p.backup, p.context].forEach((t) => tfs.add(t)));
+    const intervals = G.nativeNeeds([...tfs]);
+    const results = [], errors = [], trending = { Long: 0, Short: 0 };
+    const prev = state.saved.scan;
+    let markets = [], completed = false;
+    try {
+      $("progress").textContent = "Loading Bybit market list…";
+      markets = await universe(ctl.signal);
+      state.rawCache.clear();
+      await pool(markets, async (m) => {
+        try {
+          const raw = await fetchNative(m.symbol, intervals, ctl.signal);
+          const data = { now: raw.now, native: parseAll(raw.rows, raw.now) };
+          let keep = false;
+          for (const p of presets) {
+            const r = G.evaluate(m.symbol, p, data);
+            if (r.trending) trending[r.direction]++;
+            if (r.alert) { r.turnover = m.turnover; r.tick = m.tick; results.push(r); keep = true; }
+          }
+          if (keep) state.rawCache.set(m.symbol, raw);
+        } catch (e) { if (!ctl.signal.aborted) errors.push(`${m.symbol}: ${e.message}`); }
+      }, ctl.signal, (n) => { $("progress").textContent = `Checked ${n} of ${markets.length} · ${results.length} alerts`; });
+      completed = !ctl.signal.aborted;
+    } catch (e) {
+      if (!ctl.signal.aborted) { errors.unshift(e.message); $("progress").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    }
+    const market = G.applyMarketAsOne(results);
+    if (results.length && !ctl.signal.aborted) {
+      $("progress").textContent = "Checking lower timeframes for build-ups…";
+      await pool(results, async (r) => {
+        const p = G.PRESETS.find((x) => x.entry === r.entry);
+        const ivs = G.nativeNeeds(p.lower);
+        try {
+          const raw = await fetchNative(r.symbol, ivs, ctl.signal, `&start=${r.live.t}`);
+          r.bonuses.buildUp = G.evaluateBuildUp(r, p, parseAll(raw.rows, raw.now), raw.now);
+        } catch { r.bonuses.buildUp = { met: false, detail: "Lower-TF data unavailable" }; }
+      }, ctl.signal, () => {});
+    }
+    results.forEach((r) => { r.score = G.bonusScore(r); });
+    // A stopped scan never wipes good alerts: keep earlier alerts for symbols this run didn't reach.
+    let merged = results;
+    if (!completed && prev?.alerts) {
+      const seen = new Set(results.map((r) => r.symbol));
+      merged = results.concat(prev.alerts.filter((a) => !seen.has(a.symbol)).map((a) => ({ ...a, stale: true })));
+    }
+    if (markets.length || merged.length) {
+      state.saved.scan = { at: Date.now(), complete: completed, checked: markets.length, trending, market, alerts: merged.map(slim), errors: errors.slice(0, 200) };
+      save();
+    }
+    state.running = false; uiRunning(false);
+    if (completed) $("progress").textContent = `Done · ${new Date().toLocaleTimeString()}`;
+    else if (ctl.signal.aborted) $("progress").textContent = "Stopped — partial results kept, earlier alerts preserved.";
+    render();
+  }
+  function slim(r) { const { checks, ...rest } = r; return { ...rest, checks: checks.map(({ tf, name, pass, detail }) => ({ tf, name, pass, detail })) }; }
+
+  // ---------- Rendering ----------
+  function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  function stageBadge(s) { const c = s === "In the zone" ? "b-zone" : s === "Approaching" ? "b-appr" : "b-thru"; return `<span class="badge ${c}">${esc(s)}</span>`; }
+  function countdown(t) { const ms = t - Date.now(); if (ms <= 0) return "now"; const h = Math.floor(ms / 36e5), m = Math.floor(ms / 6e4) % 60; return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; }
+  const BONUS_NAMES = { buildUp: "Lower-TF build-up", round: "Round number", marketAsOne: "Market as one", repeating: "Repeating pattern", backupZone: "Backup in zone" };
+
+  function render() {
+    const s = state.saved.scan;
+    if (!s) return;
+    const longA = s.alerts.filter((a) => a.direction === "Long").length, shortA = s.alerts.length - longA;
+    $("summary").innerHTML = `<span>Scanned <b>${s.checked}</b> perps${s.complete ? "" : " (partial)"}</span>
+      <span>Trending: <b class="long">${s.trending.Long} long</b> · <b class="short">${s.trending.Short} short</b> (timeframe checks)</span>
+      <span>Alerts: <b class="long">${longA} long</b> · <b class="short">${shortA} short</b></span>
+      ${s.market?.dominant ? `<span><b class="${s.market.dominant === "Long" ? "long" : "short"}">Market moving as one: ${s.market.dominant}</b></span>` : ""}
+      <span>Scan ${new Date(s.at).toLocaleString("en-AU")}</span>`;
+    $("errors").innerHTML = s.errors.length ? `<details><summary>${s.errors.length} symbols couldn't be checked</summary>${s.errors.map(esc).join("<br>")}</details>` : "";
+    const bySymbol = new Map();
+    for (const a of [...s.alerts].sort(G.sortAlerts)) { if (!bySymbol.has(a.symbol)) bySymbol.set(a.symbol, []); bySymbol.get(a.symbol).push(a); }
+    const groups = { "A-grade": [], "Be aware": [] };
+    for (const [sym, list] of bySymbol) groups[list.some((a) => a.grade === "A-grade") ? "A-grade" : "Be aware"].push([sym, list]);
+    let html = "";
+    for (const g of ["A-grade", "Be aware"]) {
+      html += `<div class="group-title">${g} · ${groups[g].length}</div>`;
+      if (!groups[g].length) html += `<div class="muted small">None this scan.</div>`;
+      for (const [sym, list] of groups[g]) {
+        const a = list[0];
+        html += `<button class="row panel ${state.selected?.symbol === sym ? "active" : ""}" data-sym="${esc(sym)}">
+          <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span></span>
+          <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
+          <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>`).join(" ")}</div>
+          <div class="small muted">${Object.entries(a.bonuses).filter(([, v]) => v.met).map(([k]) => `<span class="bonus-on">+ ${BONUS_NAMES[k]}</span>`).join(" · ") || "No bonuses"}${a.stale ? " · from earlier scan" : ""}</div>
+        </button>`;
+      }
+    }
+    $("list").innerHTML = html;
+    $("list").querySelectorAll(".row").forEach((el) => el.addEventListener("click", () => select(el.dataset.sym)));
+    if (state.selected) renderDetail();
+  }
+
+  function select(sym) {
+    const alerts = state.saved.scan.alerts.filter((a) => a.symbol === sym).sort(G.sortAlerts);
+    state.selected = { symbol: sym, alerts, idx: 0 };
+    state.saved.chart = { symbol: sym, tf: alerts[0].entry }; save();
+    render(); renderDetail(); renderChart();
+    if (window.innerWidth < 900) $("detail").scrollIntoView({ behavior: "smooth" });
+  }
+
+  function renderDetail() {
+    const sel = state.selected; if (!sel) return;
+    const a = sel.alerts[sel.idx];
+    const tabs = sel.alerts.length > 1 ? `<div class="toolbar">${sel.alerts.map((x, i) => `<button class="chip" aria-pressed="${i === sel.idx}" data-i="${i}">${x.entry}</button>`).join("")}</div>` : "";
+    const byTf = {}; a.checks.forEach((c) => (byTf[c.tf] ??= []).push(c));
+    $("detail").innerHTML = `${tabs}
+      <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span> · ${esc(a.grade)}</h2>
+      <div class="small muted">Entry ${a.entry} · Backup ${a.backup} · Context ${a.context} · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m</div>
+      <p>${stageBadge(a.stage)} ${esc(a.stageDetail)}. Next ${a.entry} close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>
+      <div class="small">Cradle zone ${fmtP(Math.min(a.zone.near, a.zone.far))} – ${fmtP(Math.max(a.zone.near, a.zone.far))}</div>
+      <h3 class="group-title">Price action</h3><ul class="small">${a.qualityNotes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
+      <h3 class="group-title">Checks</h3>
+      ${Object.entries(byTf).map(([tf, cs]) => `<div class="small"><b>${tf}</b><ul class="checks">${cs.map((c) => `<li><span class="${c.pass ? "pass" : "fail"}">${c.pass ? "✓" : "✗"}</span> ${esc(c.name)} — <span class="muted">${esc(c.detail)}</span></li>`).join("")}</ul></div>`).join("")}
+      <h3 class="group-title">Bonus factors</h3>
+      <ul class="small">${Object.entries(a.bonuses).map(([k, v]) => `<li class="${v.met ? "bonus-on" : "bonus-off"}">${v.met ? "✓" : "–"} ${BONUS_NAMES[k]} <span class="muted">${esc(v.detail)}</span></li>`).join("")}</ul>
+      <div class="toolbar"><button id="exportBtn">Export candles</button><span class="small muted">Saves the exact candles behind this alert, for testing.</span></div>
+      <p class="note">Alerts are rule checks for you to review, not predictions. Watch the close and judge the cradle candle yourself.</p>`;
+    $("detail").querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", () => { sel.idx = +b.dataset.i; state.saved.chart.tf = sel.alerts[sel.idx].entry; save(); renderDetail(); renderChart(); }));
+    $("exportBtn").addEventListener("click", () => exportCandles(a));
+  }
+  function fmtP(x) { return Number(x.toPrecision(6)).toString(); }
+
+  function exportCandles(a) {
+    const raw = state.rawCache.get(a.symbol);
+    if (!raw) { alertNote("Candles are kept only for the latest scan in this tab. Run a scan, then export."); return; }
+    const blob = new Blob([JSON.stringify({ symbol: a.symbol, entry: a.entry, backup: a.backup, context: a.context, now: raw.now, exportedAt: new Date().toISOString(), result: slim(a), bybitRows: raw.rows })], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob); link.download = `${a.symbol}_${a.entry}_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+    document.body.appendChild(link); link.click(); link.remove();
+  }
+  function alertNote(t) { $("progress").textContent = t; }
+
+  // ---------- Chart ----------
+  // Recreated on every change with the same studies, so the EMAs and MACD are always there.
+  let chartKey = "";
+  function renderChart() {
+    const { symbol, tf } = state.saved.chart;
+    const iv = (CHART_TF.find(([n]) => n === tf) || ["4H", "240"])[1];
+    $("chartTitle").textContent = symbol;
+    $("chartTf").value = tf;
+    $("tvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent("BYBIT:" + symbol + ".P")}&interval=${encodeURIComponent(iv)}`;
+    const key = symbol + "|" + iv; if (key === chartKey) return; chartKey = key;
+    if (!window.TradingView) { $("tv").innerHTML = `<p class="muted" style="padding:12px">Chart couldn't load. Use Open in TradingView.</p>`; return; }
+    $("tv").innerHTML = "";
+    new window.TradingView.widget({
+      container_id: "tv", autosize: true, symbol: `BYBIT:${symbol}.P`, interval: iv, timezone: "Australia/Melbourne",
+      theme: "dark", style: "1", locale: "en", allow_symbol_change: false, hide_side_toolbar: false, withdateranges: true,
+      studies: [
+        { id: "MAExp@tv-basicstudies", inputs: { length: 10 } },
+        { id: "MAExp@tv-basicstudies", inputs: { length: 20 } },
+        { id: "MACD@tv-basicstudies", inputs: { fastLength: 12, slowLength: 26, MACDLength: 9 } },
+      ],
+    });
+  }
+
+  // ---------- Controls ----------
+  function uiRunning(on) { $("scanBtn").disabled = on; $("stopBtn").hidden = !on; $("tfToggles").querySelectorAll("button").forEach((b) => (b.disabled = on)); }
+  function buildToggles() {
+    $("tfToggles").innerHTML = G.PRESETS.map((p) => `<button class="chip" data-tf="${p.entry}" aria-pressed="${state.saved.enabled.includes(p.entry)}" title="${p.entry} entry · ${p.backup} backup · ${p.context} context">${p.entry}</button>`).join("");
+    $("tfToggles").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      const tf = b.dataset.tf, on = state.saved.enabled.includes(tf);
+      state.saved.enabled = on ? state.saved.enabled.filter((x) => x !== tf) : [...state.saved.enabled, tf];
+      b.setAttribute("aria-pressed", String(!on)); save();
+    }));
+    $("chartTf").innerHTML = CHART_TF.map(([n]) => `<option>${n}</option>`).join("");
+    $("chartTf").addEventListener("change", (e) => { state.saved.chart.tf = e.target.value; save(); renderChart(); });
+  }
+  $("scanBtn").addEventListener("click", scan);
+  $("stopBtn").addEventListener("click", () => state.abort?.abort());
+  setInterval(() => document.querySelectorAll("[data-close]").forEach((el) => (el.textContent = countdown(+el.dataset.close))), 1000);
+
+  buildToggles(); render(); renderChart();
+})();
