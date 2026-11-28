@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GP Trade Hunter</title>
+<title>Taurian Trader</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1511'/%3E%3Cpath d='M6 22 L13 14 L18 18 L26 9' stroke='%2334d399' stroke-width='3' fill='none'/%3E%3C/svg%3E">
 <style>
   :root { --bg:#0b1511; --panel:#111d18; --line:#1f2f28; --text:#e6efe9; --muted:#8fa69b; --green:#34d399; --red:#f87171; --amber:#fbbf24; --blue:#60a5fa; }
@@ -18,8 +18,16 @@
   .chip[aria-pressed="true"] { background:#173b2d; border-color:var(--green); color:var(--green); }
   .tfs { display:flex; flex-wrap:wrap; gap:6px; }
   #progress { color:var(--muted); font-size:13px; }
-  main { display:grid; grid-template-columns: minmax(320px, 420px) 1fr; gap:12px; padding:12px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  /* Desktop: list and right-hand column scroll independently; the chart stays put at the top right. */
+  main { display:grid; grid-template-columns: minmax(320px, 420px) 1fr; gap:12px; padding:12px; height: calc(100vh - var(--head, 60px)); }
+  main > section { overflow-y:auto; min-height:0; }
+  #right { display:flex; flex-direction:column; gap:12px; overflow:hidden; }
+  #right .chartPanel { flex: 0 0 auto; }
+  #right #detail { flex: 1 1 auto; overflow-y:auto; min-height:0; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; height:auto; } main > section, #right, #right #detail { overflow:visible; } }
+  .filters { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
+  .check { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
+  input[type=text] { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; width:130px; text-transform:uppercase; }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; }
   .summary { display:flex; flex-wrap:wrap; gap:8px 16px; font-size:13px; color:var(--muted); }
   .summary b { color:var(--text); }
@@ -33,8 +41,8 @@
   .b-zone { color:var(--green); border-color:#1e5c44; } .b-appr { color:var(--amber); border-color:#5c4a1e; } .b-thru { color:var(--blue); border-color:#1e3e5c; }
   .muted { color:var(--muted); } .small { font-size:12px; }
   .bonus-on { color:var(--green); } .bonus-off { color:var(--muted); }
-  #chartWrap { height: calc(100vh - 150px); min-height: 460px; }
-  @media (max-width: 900px) { #chartWrap { height: 70vh; } }
+  #chartWrap { height: 42vh; min-height: 300px; }
+  @media (max-width: 900px) { #chartWrap { height: 55vh; } }
   #tv { width:100%; height:100%; }
   .checks li { margin:3px 0; } .pass { color:var(--green); } .fail { color:var(--red); }
   .toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
@@ -46,7 +54,7 @@
 </head>
 <body>
 <header>
-  <h1>GP Trade Hunter</h1>
+  <h1>Taurian Trader</h1>
   <button id="scanBtn" class="primary">Scan market</button>
   <button id="stopBtn" hidden>Stop</button>
   <div class="tfs" id="tfToggles" aria-label="Entry timeframes to scan"></div>
@@ -56,13 +64,23 @@
   <section>
     <div class="panel">
       <div class="summary" id="summary">Press Scan market. Scans run only while this page is open.</div>
+      <div class="filters">
+        <span class="small muted">Show:</span>
+        <button class="chip" id="showA" aria-pressed="true">A-grade only</button>
+        <button class="chip" id="showAll" aria-pressed="false">Everything that qualifies</button>
+      </div>
+      <form class="check" id="checkForm">
+        <span class="small muted">Check any chart:</span>
+        <input type="text" id="checkSym" placeholder="e.g. LTC" aria-label="Symbol" autocomplete="off">
+        <select id="checkTf" aria-label="Entry timeframe"></select>
+        <button type="submit">Check</button>
+      </form>
       <div id="errors" class="note"></div>
     </div>
     <div id="list"></div>
   </section>
-  <section>
-    <div class="panel" id="detail"><span class="muted">Select an alert to see why it qualified.</span></div>
-    <div class="panel" style="margin-top:12px">
+  <section id="right">
+    <div class="panel chartPanel">
       <div class="toolbar">
         <strong id="chartTitle">BTCUSDT</strong>
         <select id="chartTf" aria-label="Chart timeframe"></select>
@@ -70,6 +88,7 @@
       </div>
       <div id="chartWrap"><div id="tv"></div></div>
     </div>
+    <div class="panel" id="detail"><span class="muted">Select an alert to see why it qualified, or check any chart above.</span></div>
   </section>
 </main>
 <script src="https://s3.tradingview.com/tv.js"></script>

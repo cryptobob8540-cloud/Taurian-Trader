@@ -1,4 +1,4 @@
-/* GP Trade Hunter — Phase 1 scanner engine.
+/* Taurian Trader — Phase 1 scanner engine.
  * Implements GP Trading Rulebook v1.5. Plain script: works in the browser (window.GPEngine)
  * and in Node (module.exports) so the same code is tested and shipped.
  * Shorts are handled by mirroring candles (price -> -price), so every rule is written once, for longs.
@@ -398,7 +398,9 @@
     tb.checks.forEach((c) => res.checks.push({ tf: preset.backup, ...c }));
     tc.checks.forEach((c) => res.checks.push({ tf: preset.context, ...c, name: "Context structure" }));
     res.trending = te.pass && tb.pass && tc.pass;
-    if (!res.trending) { res.reason = res.checks.find((c) => !c.pass)?.detail; return res; }
+    if (!res.trending) res.reason = res.checks.find((c) => !c.pass)?.detail;
+    // Still grade the entry chart when the trend checks fail, so "Check any chart" can show the full picture.
+    if (!te.typ) return res;
 
     const st = stage(E, te.typ);
     res.stage = st.stage; res.stageDetail = st.detail;
@@ -411,7 +413,7 @@
     const q = quality(te.closed, te.sw, te.typ);
     res.grade = q.grade; res.qualityNotes = q.notes;
 
-    const bst = stage(B, tb.typ);
+    const bst = tb.typ ? stage(B, tb.typ) : { stage: "not enough history" };
     res.bonuses = {
       round: roundNumberBonus(liveE, st.near, st.far, te.typ, !long),
       repeating: repeatingBonus(te.closed, te.sw),
@@ -419,7 +421,7 @@
       buildUp: { met: false, pending: true, detail: "Checked after the scan" },
       marketAsOne: { met: false, pending: true, detail: "Checked after the scan" },
     };
-    res.alert = ["Approaching", "In the zone", "Through the zone"].includes(st.stage) && q.grade !== "Reject";
+    res.alert = res.trending && ["Approaching", "In the zone", "Through the zone"].includes(st.stage) && q.grade !== "Reject";
     res.qualifies = res.alert;
     return res;
   }

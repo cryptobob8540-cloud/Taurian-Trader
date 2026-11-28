@@ -1,4 +1,4 @@
-/* GP Trade Hunter — Phase 1 app. Talks to Bybit's public API straight from the browser. */
+/* Taurian Trader — Phase 1 app. Talks to Bybit's public API straight from the browser. */
 (function () {
   "use strict";
   const G = window.GPEngine;
@@ -14,6 +14,7 @@
   const state = { saved: load(), running: false, abort: null, selected: null, rawCache: new Map() };
   state.saved.enabled ??= G.PRESETS.filter((p) => p.on).map((p) => p.entry);
   state.saved.chart ??= { symbol: "BTCUSDT", tf: "4H" };
+  state.saved.showAll ??= false;
 
   // ---------- Bybit ----------
   async function bybit(path, signal) {
@@ -144,7 +145,9 @@
     const groups = { "A-grade": [], "Be aware": [] };
     for (const [sym, list] of bySymbol) groups[list.some((a) => a.grade === "A-grade") ? "A-grade" : "Be aware"].push([sym, list]);
     let html = "";
-    for (const g of ["A-grade", "Be aware"]) {
+    const shown = state.saved.showAll ? ["A-grade", "Be aware"] : ["A-grade"];
+    if (!state.saved.showAll && groups["Be aware"].length) html += `<div class="note">${groups["Be aware"].length} "Be aware" trends hidden. Switch to "Everything that qualifies" to see them.</div>`;
+    for (const g of shown) {
       html += `<div class="group-title">${g} · ${groups[g].length}</div>`;
       if (!groups[g].length) html += `<div class="muted small">None this scan.</div>`;
       for (const [sym, list] of groups[g]) {
@@ -175,21 +178,54 @@
     const a = sel.alerts[sel.idx];
     const tabs = sel.alerts.length > 1 ? `<div class="toolbar">${sel.alerts.map((x, i) => `<button class="chip" aria-pressed="${i === sel.idx}" data-i="${i}">${x.entry}</button>`).join("")}</div>` : "";
     const byTf = {}; a.checks.forEach((c) => (byTf[c.tf] ??= []).push(c));
+    const verdict = a.alert
+      ? `<p><b class="pass">Alert</b> · ${esc(a.grade)} · ${stageBadge(a.stage)}</p>`
+      : `<p><b class="fail">Not an alert</b> · ${esc(!a.trending ? "trend checks failed: " + (a.reason || "") : a.grade === "Reject" ? "price action rejected" : "price isn't near the zone (" + (a.stage || "") + ")")}</p>`;
     $("detail").innerHTML = `${tabs}
-      <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span> · ${esc(a.grade)}</h2>
-      <div class="small muted">Entry ${a.entry} · Backup ${a.backup} · Context ${a.context} · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m</div>
-      <p>${stageBadge(a.stage)} ${esc(a.stageDetail)}. Next ${a.entry} close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>
-      <div class="small">Cradle zone ${fmtP(Math.min(a.zone.near, a.zone.far))} – ${fmtP(Math.max(a.zone.near, a.zone.far))}</div>
-      <h3 class="group-title">Price action</h3><ul class="small">${a.qualityNotes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
+      <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction || ""}</span>${a.grade ? " · " + esc(a.grade) : ""}${sel.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
+      <div class="small muted">Entry ${a.entry} · Backup ${a.backup} · Context ${a.context}${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
+      ${verdict}
+      ${a.stage ? `<p>${stageBadge(a.stage)} ${esc(a.stageDetail)}. Next ${a.entry} close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
+      ${a.zone ? `<div class="small">Cradle zone ${fmtP(Math.min(a.zone.near, a.zone.far))} – ${fmtP(Math.max(a.zone.near, a.zone.far))}</div>` : ""}
+      ${a.qualityNotes ? `<h3 class="group-title">Price action</h3><ul class="small">${a.qualityNotes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
       <h3 class="group-title">Checks</h3>
       ${Object.entries(byTf).map(([tf, cs]) => `<div class="small"><b>${tf}</b><ul class="checks">${cs.map((c) => `<li><span class="${c.pass ? "pass" : "fail"}">${c.pass ? "✓" : "✗"}</span> ${esc(c.name)} — <span class="muted">${esc(c.detail)}</span></li>`).join("")}</ul></div>`).join("")}
-      <h3 class="group-title">Bonus factors</h3>
-      <ul class="small">${Object.entries(a.bonuses).map(([k, v]) => `<li class="${v.met ? "bonus-on" : "bonus-off"}">${v.met ? "✓" : "–"} ${BONUS_NAMES[k]} <span class="muted">${esc(v.detail)}</span></li>`).join("")}</ul>
-      <div class="toolbar"><button id="exportBtn">Export candles</button><span class="small muted">Saves the exact candles behind this alert, for testing.</span></div>
+      ${a.bonuses ? `<h3 class="group-title">Bonus factors</h3>
+      <ul class="small">${Object.entries(a.bonuses).map(([k, v]) => `<li class="${v.met ? "bonus-on" : "bonus-off"}">${v.met ? "✓" : "–"} ${BONUS_NAMES[k]} <span class="muted">${esc(v.detail)}</span></li>`).join("")}</ul>` : ""}
+      <div class="toolbar"><button id="exportBtn">Export candles</button><span class="small muted">Saves the exact candles behind this result, for tuning.</span></div>
       <p class="note">Alerts are rule checks for you to review, not predictions. Watch the close and judge the cradle candle yourself.</p>`;
     $("detail").querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", () => { sel.idx = +b.dataset.i; state.saved.chart.tf = sel.alerts[sel.idx].entry; save(); renderDetail(); renderChart(); }));
     $("exportBtn").addEventListener("click", () => exportCandles(a));
+    $("detail").scrollTop = 0;
   }
+
+  // ---------- Check any chart (for calibration) ----------
+  async function checkChart(e) {
+    e.preventDefault();
+    let sym = $("checkSym").value.trim().toUpperCase().replace(/\.P$/, "").replace(/^BYBIT:/, "");
+    if (!sym) return;
+    if (!sym.endsWith("USDT")) sym += "USDT";
+    const p = G.PRESETS.find((x) => x.entry === $("checkTf").value);
+    $("progress").textContent = `Checking ${sym} ${p.entry}…`;
+    try {
+      const ivs = G.nativeNeeds([p.entry, p.backup, p.context]);
+      const raw = await fetchNative(sym, ivs, undefined);
+      const r = G.evaluate(sym, p, { now: raw.now, native: parseAll(raw.rows, raw.now) });
+      state.rawCache.set(sym, raw);
+      if (r.bonuses) {
+        try { const lr = await fetchNative(sym, G.nativeNeeds(p.lower), undefined, `&start=${r.live.t}`); r.bonuses.buildUp = G.evaluateBuildUp(r, p, parseAll(lr.rows, lr.now), lr.now); }
+        catch { r.bonuses.buildUp = { met: false, detail: "Lower-TF data unavailable" }; }
+        delete r.bonuses.marketAsOne;
+      }
+      state.selected = { symbol: sym, alerts: [r], idx: 0, checked: true };
+      state.saved.chart = { symbol: sym, tf: p.entry }; save();
+      $("progress").textContent = `Checked ${sym} ${p.entry}`;
+      render(); renderDetail(); renderChart();
+    } catch (err) {
+      $("progress").innerHTML = `<span class="err">${esc(sym)}: ${esc(err.message)}</span>`;
+    }
+  }
+
   function fmtP(x) { return Number(x.toPrecision(6)).toString(); }
 
   function exportCandles(a) {
@@ -238,6 +274,15 @@
     $("chartTf").addEventListener("change", (e) => { state.saved.chart.tf = e.target.value; save(); renderChart(); });
   }
   $("scanBtn").addEventListener("click", scan);
+  $("checkTf").innerHTML = G.PRESETS.map((p) => `<option ${p.entry === "4H" ? "selected" : ""}>${p.entry}</option>`).join("");
+  $("checkForm").addEventListener("submit", checkChart);
+  function setFilter(all) { state.saved.showAll = all; save(); $("showA").setAttribute("aria-pressed", String(!all)); $("showAll").setAttribute("aria-pressed", String(all)); render(); }
+  $("showA").addEventListener("click", () => setFilter(false));
+  $("showAll").addEventListener("click", () => setFilter(true));
+  setFilter(state.saved.showAll);
+  // keep the layout's height in step with the header (it wraps on narrow screens)
+  const fitHead = () => document.documentElement.style.setProperty("--head", document.querySelector("header").offsetHeight + "px");
+  window.addEventListener("resize", fitHead); fitHead();
   $("stopBtn").addEventListener("click", () => state.abort?.abort());
   setInterval(() => document.querySelectorAll("[data-close]").forEach((el) => (el.textContent = countdown(+el.dataset.close))), 1000);
 
