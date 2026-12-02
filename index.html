@@ -38,7 +38,7 @@
   .row .sym { font-weight:600; }
   .long { color:var(--green); } .short { color:var(--red); }
   .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-right:4px; }
-  .b-zone { color:var(--green); border-color:#1e5c44; } .b-appr { color:var(--amber); border-color:#5c4a1e; } .b-thru { color:var(--blue); border-color:#1e3e5c; }
+  .b-zone { color:var(--green); border-color:#1e5c44; } .b-appr { color:var(--amber); border-color:#5c4a1e; } .b-thru { color:var(--blue); border-color:#1e3e5c; } .b-off { color:var(--muted); }
   .muted { color:var(--muted); } .small { font-size:12px; }
   .bonus-on { color:var(--green); } .bonus-off { color:var(--muted); }
   #chartWrap { height: 42vh; min-height: 300px; }
@@ -54,7 +54,7 @@
 </head>
 <body>
 <header>
-  <h1>Taurian Trader</h1>
+  <h1>Taurian Trader <span class="small muted">v0.3</span></h1>
   <button id="scanBtn" class="primary">Scan market</button>
   <button id="stopBtn" hidden>Stop</button>
   <div class="tfs" id="tfToggles" aria-label="Entry timeframes to scan"></div>

@@ -15,6 +15,8 @@
   state.saved.enabled ??= G.PRESETS.filter((p) => p.on).map((p) => p.entry);
   state.saved.chart ??= { symbol: "BTCUSDT", tf: "4H" };
   state.saved.showAll ??= false;
+  // v0.3: switch the 15m on once for people who already had saved timeframes (owner, 3 Dec). After that it's their choice.
+  if (!state.saved.v03) { if (!state.saved.enabled.includes("15m")) state.saved.enabled.unshift("15m"); state.saved.v03 = true; save(); }
 
   // ---------- Bybit ----------
   async function bybit(path, signal) {
@@ -53,6 +55,8 @@
     }
     return out;
   }
+  // Recent 5m and 15m candles for the liquidity check (no start time: the latest ones).
+  async function fetchLowTf(symbol, signal) { const raw = await fetchNative(symbol, ["5", "15"], signal); return parseAll(raw.rows, raw.now); }
   const IV_MS = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, "D": 864e5, "W": 6048e5 };
   function parseAll(rows, now) { const n = {}; for (const iv in rows) n[iv] = G.parseBybit(rows[iv], IV_MS[iv], now); return n; }
 
@@ -94,6 +98,17 @@
     } catch (e) {
       if (!ctl.signal.aborted) { errors.unshift(e.message); $("progress").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
     }
+    // v0.3: liquidity check (flat 5m/15m candles) once per alerted symbol; thin coins are dropped.
+    let thin = 0;
+    if (results.length && !ctl.signal.aborted) {
+      const syms = [...new Set(results.map((r) => r.symbol))], liq = new Map();
+      $("progress").textContent = `Checking liquidity on ${syms.length} coins…`;
+      await pool(syms, async (sym) => { try { liq.set(sym, await fetchLowTf(sym, ctl.signal)); } catch { /* unknown = not checked */ } }, ctl.signal, () => {});
+      for (const r of results) { const d = liq.get(r.symbol); r.liquidity = d ? G.liquidity(d["5"], d["15"], r.entry) : { pass: true, unknown: true, detail: "Liquidity not checked (data unavailable)" }; }
+      const before = results.length;
+      for (let i = results.length - 1; i >= 0; i--) if (!results[i].liquidity.pass) results.splice(i, 1);
+      thin = before - results.length;
+    }
     const market = G.applyMarketAsOne(results);
     if (results.length && !ctl.signal.aborted) {
       $("progress").textContent = "Checking lower timeframes for build-ups…";
@@ -114,7 +129,7 @@
       merged = results.concat(prev.alerts.filter((a) => !seen.has(a.symbol)).map((a) => ({ ...a, stale: true })));
     }
     if (markets.length || merged.length) {
-      state.saved.scan = { at: Date.now(), complete: completed, checked: markets.length, trending, market, alerts: merged.map(slim), errors: errors.slice(0, 200) };
+      state.saved.scan = { at: Date.now(), complete: completed, checked: markets.length, trending, market, thin, alerts: merged.map(slim), errors: errors.slice(0, 200) };
       save();
     }
     state.running = false; uiRunning(false);
@@ -126,7 +141,7 @@
 
   // ---------- Rendering ----------
   function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
-  function stageBadge(s) { const c = s === "In the zone" ? "b-zone" : s === "Approaching" ? "b-appr" : "b-thru"; return `<span class="badge ${c}">${esc(s)}</span>`; }
+  function stageBadge(s) { const c = s === "In the zone" ? "b-zone" : s === "Approaching" ? "b-appr" : s === "Through the zone" ? "b-thru" : "b-off"; return `<span class="badge ${c}">${esc(s)}</span>`; }
   function countdown(t) { const ms = t - Date.now(); if (ms <= 0) return "now"; const h = Math.floor(ms / 36e5), m = Math.floor(ms / 6e4) % 60; return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; }
   const BONUS_NAMES = { buildUp: "Lower-TF build-up", round: "Round number", marketAsOne: "Market as one", repeating: "Repeating pattern", backupZone: "Backup in zone" };
 
@@ -137,6 +152,7 @@
     $("summary").innerHTML = `<span>Scanned <b>${s.checked}</b> perps${s.complete ? "" : " (partial)"}</span>
       <span>Trending: <b class="long">${s.trending.Long} long</b> · <b class="short">${s.trending.Short} short</b> (timeframe checks)</span>
       <span>Alerts: <b class="long">${longA} long</b> · <b class="short">${shortA} short</b></span>
+      ${s.thin ? `<span>Dropped as too thin: <b>${s.thin}</b></span>` : ""}
       ${s.market?.dominant ? `<span><b class="${s.market.dominant === "Long" ? "long" : "short"}">Market moving as one: ${s.market.dominant}</b></span>` : ""}
       <span>Scan ${new Date(s.at).toLocaleString("en-AU")}</span>`;
     $("errors").innerHTML = s.errors.length ? `<details><summary>${s.errors.length} symbols couldn't be checked</summary>${s.errors.map(esc).join("<br>")}</details>` : "";
@@ -180,7 +196,7 @@
     const byTf = {}; a.checks.forEach((c) => (byTf[c.tf] ??= []).push(c));
     const verdict = a.alert
       ? `<p><b class="pass">Alert</b> · ${esc(a.grade)} · ${stageBadge(a.stage)}</p>`
-      : `<p><b class="fail">Not an alert</b> · ${esc(!a.trending ? "trend checks failed: " + (a.reason || "") : a.grade === "Reject" ? "price action rejected" : "price isn't near the zone (" + (a.stage || "") + ")")}</p>`;
+      : `<p><b class="fail">Not an alert</b> · ${esc(!a.trending ? "trend checks failed: " + (a.reason || "") : a.grade === "Reject" ? "price action rejected" : a.liquidity && !a.liquidity.pass ? "too thin to trade" : "outside the alert window (" + (a.stage || "") + ")")}</p>`;
     $("detail").innerHTML = `${tabs}
       <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction || ""}</span>${a.grade ? " · " + esc(a.grade) : ""}${sel.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
       <div class="small muted">Entry ${a.entry} · Backup ${a.backup} · Context ${a.context}${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
@@ -188,6 +204,7 @@
       ${a.stage ? `<p>${stageBadge(a.stage)} ${esc(a.stageDetail)}. Next ${a.entry} close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
       ${a.zone ? `<div class="small">Cradle zone ${fmtP(Math.min(a.zone.near, a.zone.far))} – ${fmtP(Math.max(a.zone.near, a.zone.far))}</div>` : ""}
       ${a.qualityNotes ? `<h3 class="group-title">Price action</h3><ul class="small">${a.qualityNotes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+      ${a.liquidity ? `<div class="small"><span class="${a.liquidity.pass ? (a.liquidity.unknown ? "muted" : "pass") : "fail"}">${a.liquidity.pass ? (a.liquidity.unknown ? "–" : "✓") : "✗"}</span> ${esc(a.liquidity.detail)}</div>` : ""}
       <h3 class="group-title">Checks</h3>
       ${Object.entries(byTf).map(([tf, cs]) => `<div class="small"><b>${tf}</b><ul class="checks">${cs.map((c) => `<li><span class="${c.pass ? "pass" : "fail"}">${c.pass ? "✓" : "✗"}</span> ${esc(c.name)} — <span class="muted">${esc(c.detail)}</span></li>`).join("")}</ul></div>`).join("")}
       ${a.bonuses ? `<h3 class="group-title">Bonus factors</h3>
@@ -217,6 +234,9 @@
         catch { r.bonuses.buildUp = { met: false, detail: "Lower-TF data unavailable" }; }
         delete r.bonuses.marketAsOne;
       }
+      try { const d = await fetchLowTf(sym); r.liquidity = G.liquidity(d["5"], d["15"], p.entry); }
+      catch { r.liquidity = { pass: true, unknown: true, detail: "Liquidity not checked (data unavailable)" }; }
+      if (r.alert && !r.liquidity.pass) r.alert = false;
       state.selected = { symbol: sym, alerts: [r], idx: 0, checked: true };
       state.saved.chart = { symbol: sym, tf: p.entry }; save();
       $("progress").textContent = `Checked ${sym} ${p.entry}`;
