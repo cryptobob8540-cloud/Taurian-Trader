@@ -11,7 +11,7 @@
     pivotSide: 2,            // candles each side of a swing point (also enforces 2-candle pullbacks)
     minSwingTypical: 0.75,   // a swing leg must move at least this many typical candles
     typicalLookback: 20,     // typical candle = median range of the last N closed candles
-    approachTypical: 2,      // "approaching" = within this many typical candles of the near EMA
+    approachTypical: 3,      // "approaching" = within this many typical candles of the near EMA (v0.3: wider, owner wants to know earlier)
     structureLookback: 150,  // closed candles searched for swings
     minClosed: 60,           // minimum closed candles on entry/backup
     minContext: 30,          // minimum closed candles on context
@@ -23,6 +23,25 @@
     roundTolTypical: 1,      // round number must be within N typical candles of the pullback
     marketAsOneShare: 0.6,   // >= 60% of alerts in one direction ...
     marketAsOneMin: 10,      // ... and at least 10 of them
+    // v0.3 — alert window (R36, R44, R53): from the first candle off a fresh extreme until the cradle triggers.
+    maxZoneCandles: 6,       // more closed candles than this in/around the zone without a new extreme = sideways, wait
+    // v0.3 — cleanliness (R31, R35, R50, R51, R55)
+    minPullbackTypical: 1.5, // a return only counts as a pullback if price dropped this far from the away high (not EMA drift)
+    minPullbackShare: 0.3,   // ... and gave back at least this share of the move away
+    historyLookback: 120,    // candles checked for erratic spikes
+    spikeRangeTypical: 2.5,  // wicky spike = range >= N typical ...
+    spikeWickShare: 0.6,     // ... and mostly wick
+    maxSpikes: 2,            // more wicky spikes than this in the history = erratic, reject
+    messyOverlap: 0.6, messyProgress: 4, messyWick: 0.55,  // reject thresholds (last 30 candles; overlap = average shared range)
+    aOverlap: 0.45, aWick: 0.45,                           // A-grade must be at least this smooth
+  };
+  // v0.3 — liquidity (R38, R40): flat candles (high = low) mean nobody is trading.
+  // Low-TF entries are strict; 8H and above tolerate a little thin low-TF trading.
+  const LIQ = {
+    strict:  { m15: 0, m5: 2 },
+    relaxed: { m15: 2, m5: 8 },
+    relaxedFrom: 8 * 3600000, // entry TFs this long or longer use the relaxed limits
+    n15: 96, n5: 200,         // candles checked (about a day of 15m, a page of 5m)
   };
 
   // ---------- Timeframes ----------
@@ -49,7 +68,7 @@
   const FETCH_LIMIT = { "5": 200, "15": 300, "30": 300, "60": 1000, "120": 300, "240": 1000, "360": 300, "720": 300, "D": 1000, "W": 300 };
 
   const PRESETS = [
-    { entry: "15m", backup: "30m",   context: "4H",     on: false, lower: ["5m"] },
+    { entry: "15m", backup: "30m",   context: "4H",     on: true,  lower: ["5m"] }, // v0.3: on by default (owner, 3 Dec)
     { entry: "30m", backup: "1H",    context: "4H",     on: true,  lower: ["5m"] },
     { entry: "1H",  backup: "2H",    context: "4H",     on: true,  lower: ["5m", "15m"] },
     { entry: "2H",  backup: "4H",    context: "4H",     on: true,  lower: ["15m", "30m"] },
@@ -271,20 +290,61 @@
   }
 
   // ---------- Stage on the live candle (Rulebook §6) ----------
-  function stage(barsL, typ) {
+  // v0.3 alert window (owner R36, R44, R53, R32):
+  //   starts at the first candle off a fresh extreme (the leg's new high, for longs),
+  //   ends when the cradle has triggered and price has left the zone, when a big candle blows through
+  //   the 20 EMA, or when price goes sideways around the zone without a new extreme (one cradle per leg).
+  // sw = swings on the closed candles (indices match barsL, whose last candle may be forming).
+  const ALERT_STAGES = ["Approaching", "In the zone", "Through the zone"];
+  function stage(barsL, typ, sw) {
     const closes = barsL.map((b) => b.c), e10 = ema(closes, 10), e20 = ema(closes, 20);
     const n = barsL.length - 1, live = barsL[n];
     const near = e10[n], far = e20[n];
-    if (!(near > far)) return { stage: "Dropped", detail: "EMAs crossed on the live candle", near, far };
-    const recent = barsL.slice(Math.max(0, n - 6), n);
-    const recentHigh = Math.max(...recent.map((b) => b.h));
-    const pullingBack = live.h <= recentHigh || live.c < barsL[n - 1].c;
-    if (live.l <= near && live.l >= far) return { stage: "In the zone", detail: `Live ${w("low", "high")} ${P(live.l)} is inside the zone (${zoneText(near, far)})`, near, far };
-    if (live.l < far && live.h >= far) return { stage: "Through the zone", detail: `Poked past the 20 EMA ${P(far)} but still touching`, near, far };
-    if (live.h < far) return { stage: "Dropped", detail: "Whole candle is beyond the 20 EMA", near, far };
+    const out = (stage, detail, extra) => ({ stage, detail, near, far, ...extra });
+    if (!(near > far)) return out("Dropped", "EMAs crossed on the live candle");
+    const blow = CFG.overshootTypical * typ;
+
+    // the current leg: from the last confirmed swing low to its highest point
+    // The leg must be a fresh extreme: its high beats the swing high before the swing low it started from.
+    // If the latest swing low is the low of the current pullback itself (already confirmed), the leg is the
+    // one before it, so try the last two swing lows before calling it sideways.
+    const lows = (sw || []).filter((s) => s.type === "L" && s.i < n);
+    const legFrom = (low) => {
+      const from = low ? low.i + 1 : Math.max(0, n - 30);
+      let h = from; for (let i = from; i <= n; i++) if (barsL[i].h >= barsL[h].h) h = i;
+      const prev = low ? [...sw].reverse().find((s) => s.type === "H" && s.i < low.i) : null;
+      return { h, prev, fresh: !prev || barsL[h].h > prev.p };
+    };
+    let leg = legFrom(lows[lows.length - 1]);
+    if (!leg.fresh && lows.length >= 2) { const older = legFrom(lows[lows.length - 2]); if (older.fresh) leg = older; }
+    const h = leg.h;
+    if (h === n) return out("Extended", `Live candle is making a new ${w("high", "low")}; waiting for the first pullback candle`);
+    if (!leg.fresh) return out("Sideways", `No new ${w("high", "low")} since the last pullback (${P(barsL[h].h)} vs ${P(leg.prev.p)}): wait for the next leg`);
+
+    // what has happened since the leg's extreme (closed candles only)
+    let firstTouch = -1;
+    for (let k = h + 1; k < n; k++) {
+      const b = barsL[k];
+      if (!b.closed) continue;
+      if (b.l < e20[k] - blow) return out("Broken", `A candle blew through the 20 EMA (${w("low", "high")} ${P(b.l)}): setup broken`);
+      if (firstTouch < 0 && b.l <= e10[k]) firstTouch = k;
+      else if (firstTouch >= 0 && b.c > e10[k] + CFG.awayTypical * typ) return out("Left the zone", "The pullback already reached the zone and price has moved away again: too late, wait for the next leg");
+    }
+    const zoneCandles = firstTouch < 0 ? 0 : n - firstTouch;
+    if (zoneCandles > CFG.maxZoneCandles) return out("Sideways", `${zoneCandles} candles around the zone without a new ${w("high", "low")}: wait for the next leg`);
+
+    // the live candle
+    if (live.l < far - blow) return out("Broken", `Live candle has blown through the 20 EMA ${P(far)}`);
+    if (live.h < far) return out("Dropped", "Whole candle is beyond the 20 EMA");
+    if (live.l <= near) {
+      // only a close past the 20 EMA counts as "through"; a wick poking past it is still touching the zone (R52, R56)
+      if (live.c < far) return out("Through the zone", `Live candle is ${w("closing below", "closing above")} the 20 EMA ${P(far)} but still touching the zone`);
+      return out("In the zone", `Live ${w("low", "high")} ${P(live.l)} is touching the zone (${zoneText(near, far)})`);
+    }
+    if (firstTouch >= 0) return out("Left the zone", "Price touched the zone earlier in this pullback and is moving away: too late");
     const dist = live.l - near;
-    if (dist <= CFG.approachTypical * typ && pullingBack) return { stage: "Approaching", detail: `${(dist / typ).toFixed(1)} typical candles ${w("above", "below")} the 10 EMA and pulling back`, near, far, dist };
-    return { stage: "Extended", detail: `${(dist / typ).toFixed(1)} typical candles from the zone`, near, far, dist };
+    if (dist <= CFG.approachTypical * typ) return out("Approaching", `Pulling back from the fresh ${w("high", "low")} ${P(barsL[h].h)}; ${(dist / typ).toFixed(1)} typical candles ${w("above", "below")} the 10 EMA`, { dist });
+    return out("Extended", `Pulling back but still ${(dist / typ).toFixed(1)} typical candles from the zone`, { dist });
   }
 
   // ---------- Quality grading (Rulebook §7) ----------
@@ -298,42 +358,61 @@
     const notes = [];
     // cycles: away -> return -> away
     // overshoots are counted per return (an event), not per candle
-    let state = "seek", cycles = 0, overshoots = 0, flagged = false;
+    // v0.3: a return only counts if price actually pulled back (dropped >= minPullbackTypical from the away high),
+    // not EMAs drifting up into flat price (R51); and the next "away" must make a new high, so sideways
+    // consolidation doesn't count as cycles.
+    // legBase = the low the move away started from; a pullback must give back a real share of that move.
+    let state = "seek", cycles = 0, overshoots = 0, flagged = false, awayHigh = -Infinity, retHigh = -Infinity, legBase = Infinity;
     for (let i = start; i <= n; i++) {
       const b = closedL[i];
       const away = b.c - e10[i] > CFG.awayTypical * typ;
       const touch = b.l <= e10[i] + 0.15 * typ;
-      if (state === "seek" && away) state = "away";
-      else if (state === "away" && touch) { state = "returned"; flagged = false; }
-      else if (state === "returned" && away) { cycles++; state = "away"; }
+      if (state !== "away") legBase = Math.min(legBase, b.l);
+      if (state === "seek" && away) { state = "away"; awayHigh = b.h; }
+      else if (state === "away") {
+        awayHigh = Math.max(awayHigh, b.h);
+        const need = Math.max(CFG.minPullbackTypical * typ, CFG.minPullbackShare * (awayHigh - legBase));
+        if (touch && awayHigh - b.l >= need) { state = "returned"; flagged = false; retHigh = awayHigh; legBase = b.l; }
+      } else if (state === "returned" && away && b.h > retHigh) { cycles++; state = "away"; awayHigh = b.h; }
       if (state === "returned" && !flagged && b.c < e20[i] - CFG.overshootTypical * typ) { overshoots++; flagged = true; }
     }
-    // shock candle in the current leg (since the last swing low)
-    const lastLow = [...sw].reverse().find((s) => s.type === "L");
-    const legStart = lastLow ? lastLow.i : start;
-    let shock = null;
-    for (let i = Math.max(legStart, start); i <= n; i++) {
-      const b = closedL[i], r = b.h - b.l, body = Math.abs(b.c - b.o);
-      if (r >= CFG.shockRangeTypical * typ && (r - body) / r >= 0.5) { shock = b; break; }
+    // v0.3: erratic history (R50, R15) — shock candles or repeated wicky spikes anywhere in the recent history,
+    // measured against that history's own typical candle so an old volatile spell isn't excused.
+    const hist = closedL.slice(-CFG.historyLookback);
+    const typH = Math.max(typ, median(hist.map((b) => b.h - b.l)));
+    let shock = null, spikes = 0;
+    for (const b of hist) {
+      const r = b.h - b.l; if (!(r > 0)) continue;
+      const wick = (r - Math.abs(b.c - b.o)) / r;
+      if (r >= CFG.shockRangeTypical * typH && wick >= 0.5) { shock = shock || b; }
+      else if (r >= CFG.spikeRangeTypical * typH && wick >= CFG.spikeWickShare) spikes++;
     }
-    // messy: EMA crossings and heavy overlap with little progress over the last 30 candles
+    // messy: EMA crossings, overlap with little progress, or wick-dominated candles over the last 30
     const look = closedL.slice(-30), le10 = e10.slice(-30), le20 = e20.slice(-30);
     let crosses = 0; for (let i = 1; i < look.length; i++) if ((le10[i] > le20[i]) !== (le10[i - 1] > le20[i - 1])) crosses++;
-    let overlap = 0; for (let i = 1; i < look.length; i++) if (Math.min(look[i].h, look[i - 1].h) > Math.max(look[i].l, look[i - 1].l)) overlap++;
-    const overlapShare = overlap / Math.max(1, look.length - 1);
+    // overlap = how much of each pair of neighbouring candles' combined range they share (0 = stepping cleanly, 1 = same range)
+    const ov = []; for (let i = 1; i < look.length; i++) { const a = look[i], p = look[i - 1], u = Math.max(a.h, p.h) - Math.min(a.l, p.l); ov.push(u > 0 ? Math.max(0, Math.min(a.h, p.h) - Math.max(a.l, p.l)) / u : 1); }
+    const overlapShare = ov.reduce((s, x) => s + x, 0) / Math.max(1, ov.length);
+    const wickShare = median(look.map((b) => { const r = b.h - b.l; return r > 0 ? (r - Math.abs(b.c - b.o)) / r : 1; }));
     const progress = (look[look.length - 1].c - look[0].c) / typ;
-    const messy = crosses >= 3 || (overlapShare > 0.85 && progress < 3);
+    const messyWhy = crosses >= 3 ? `EMAs crossed ${crosses} times in 30 candles`
+      : overlapShare > CFG.messyOverlap && progress < CFG.messyProgress ? `crowded, overlapping candles (${pct(overlapShare)} overlap) with little progress`
+      : wickShare > CFG.messyWick ? `candles are mostly wick (median ${pct(wickShare)})` : "";
+    const messy = !!messyWhy;
+    const smooth = overlapShare <= CFG.aOverlap && wickShare <= CFG.aWick && spikes === 0;
 
     let grade;
-    if (shock) { grade = "Reject"; notes.push(`Shock candle (range ${(((shock.h - shock.l) / typ)).toFixed(1)}× normal, mostly wick) in the current leg`); }
-    else if (messy) { grade = "Reject"; notes.push(crosses >= 3 ? `Messy: EMAs crossed ${crosses} times in 30 candles` : "Messy: crowded, overlapping candles with little progress"); }
-    else if (cycles >= 2 && overshoots === 0) { grade = "A-grade"; notes.push(`${cycles} clean move-away / return cycles, no overshoots past the 20 EMA`); }
+    if (shock) { grade = "Reject"; notes.push(`Erratic: shock candle (range ${((shock.h - shock.l) / typH).toFixed(1)}× normal, mostly wick) in the last ${hist.length} candles`); }
+    else if (spikes > CFG.maxSpikes) { grade = "Reject"; notes.push(`Erratic: ${spikes} big wicky spikes in the last ${hist.length} candles`); }
+    else if (messy) { grade = "Reject"; notes.push(`Messy: ${messyWhy}`); }
+    else if (cycles >= 2 && overshoots === 0 && smooth) { grade = "A-grade"; notes.push(`${cycles} clean move-away / return cycles, no overshoots, smooth candles (${pct(overlapShare)} overlap, ${pct(wickShare)} wick)`); }
     else {
       grade = "Be aware";
       notes.push(`${cycles} completed cycle${cycles === 1 ? "" : "s"}`);
       if (overshoots) notes.push(`${overshoots} return${overshoots === 1 ? "" : "s"} closed well past the 20 EMA (overshoot risk)`);
+      if (!smooth) notes.push(`Not smooth enough for A-grade: ${pct(overlapShare)} overlap, ${pct(wickShare)} wick${spikes ? `, ${spikes} wicky spike${spikes === 1 ? "" : "s"}` : ""}`);
     }
-    return { grade, cycles, overshoots, messy, shock: !!shock, notes };
+    return { grade, cycles, overshoots, messy, shock: !!shock, spikes, overlapShare, wickShare, notes };
   }
 
   // ---------- Bonuses (Rulebook §10) ----------
@@ -402,7 +481,7 @@
     // Still grade the entry chart when the trend checks fail, so "Check any chart" can show the full picture.
     if (!te.typ) return res;
 
-    const st = stage(E, te.typ);
+    const st = stage(E, te.typ, te.sw);
     res.stage = st.stage; res.stageDetail = st.detail;
     res.zone = { near: long ? st.near : -st.near, far: long ? st.far : -st.far };
     const liveE = E[E.length - 1];
@@ -413,15 +492,15 @@
     const q = quality(te.closed, te.sw, te.typ);
     res.grade = q.grade; res.qualityNotes = q.notes;
 
-    const bst = tb.typ ? stage(B, tb.typ) : { stage: "not enough history" };
+    const bst = tb.typ ? stage(B, tb.typ, tb.sw) : { stage: "not enough history" };
     res.bonuses = {
       round: roundNumberBonus(liveE, st.near, st.far, te.typ, !long),
       repeating: repeatingBonus(te.closed, te.sw),
-      backupZone: { met: ["In the zone", "Approaching", "Through the zone"].includes(bst.stage), detail: `${preset.backup}: ${bst.stage}` },
+      backupZone: { met: ALERT_STAGES.includes(bst.stage), detail: `${preset.backup}: ${bst.stage}` },
       buildUp: { met: false, pending: true, detail: "Checked after the scan" },
       marketAsOne: { met: false, pending: true, detail: "Checked after the scan" },
     };
-    res.alert = res.trending && ["Approaching", "In the zone", "Through the zone"].includes(st.stage) && q.grade !== "Reject";
+    res.alert = res.trending && ALERT_STAGES.includes(st.stage) && q.grade !== "Reject";
     res.qualifies = res.alert;
     return res;
   }
@@ -441,6 +520,17 @@
     return { met: false, detail: details.join("; ") || "No lower-TF data" };
   }
 
+  // v0.3 liquidity (R38, R40). bars5/bars15: parsed recent 5m and 15m candles (real prices).
+  function liquidity(bars5, bars15, entryTf) {
+    const lim = TF[entryTf].ms >= LIQ.relaxedFrom ? LIQ.relaxed : LIQ.strict;
+    const flat = (bars, n) => bars.filter((b) => b.closed).slice(-n).filter((b) => !(b.h > b.l)).length;
+    const c15 = bars15?.length ? flat(bars15, LIQ.n15) : null, c5 = bars5?.length ? flat(bars5, LIQ.n5) : null;
+    if (c15 === null && c5 === null) return { pass: true, unknown: true, detail: "Low-TF data unavailable; liquidity not checked" };
+    const ok15 = c15 === null || c15 <= lim.m15, ok5 = c5 === null || c5 <= lim.m5;
+    const txt = `${c15 ?? "?"} flat 15m candles (max ${lim.m15}), ${c5 ?? "?"} flat 5m (max ${lim.m5})${lim === LIQ.relaxed ? `, relaxed for a ${entryTf} entry` : ""}`;
+    return { pass: ok15 && ok5, detail: (ok15 && ok5 ? "Liquid: " : "Too thin: ") + txt };
+  }
+
   function applyMarketAsOne(results) {
     const alerts = results.filter((r) => r.alert);
     const longs = alerts.filter((r) => r.direction === "Long").length, shorts = alerts.length - longs;
@@ -453,8 +543,11 @@
   const BONUS_WEIGHT = { buildUp: 3, round: 2, marketAsOne: 1, repeating: 1, backupZone: 1 };
   function bonusScore(r) { return Object.entries(r.bonuses || {}).reduce((s, [k, v]) => s + (v.met ? BONUS_WEIGHT[k] || 0 : 0), 0); }
   const STAGE_ORDER = { "In the zone": 0, "Through the zone": 1, "Approaching": 2 };
+  // v0.3: the owner rarely trades 16H/2D (R47, R53, R54, R56): when a symbol qualifies on several TFs, show those last.
+  const TF_RARE = { "16H": 1, "2D": 1 };
   function sortAlerts(a, b) {
-    return (a.grade === "A-grade" ? 0 : 1) - (b.grade === "A-grade" ? 0 : 1) || STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] || bonusScore(b) - bonusScore(a);
+    return (a.grade === "A-grade" ? 0 : 1) - (b.grade === "A-grade" ? 0 : 1) || (TF_RARE[a.entry] || 0) - (TF_RARE[b.entry] || 0)
+      || (STAGE_ORDER[a.stage] ?? 9) - (STAGE_ORDER[b.stage] ?? 9) || bonusScore(b) - bonusScore(a);
   }
 
   // Detail text is written for longs; while evaluating a short, prices are un-mirrored and words swapped.
@@ -464,7 +557,8 @@
   function zoneText(near, far) { const a = SHORT ? -near : near, b = SHORT ? -far : far; return `${fmt(Math.min(a, b))}–${fmt(Math.max(a, b))}`; }
   function fmt(x) { if (!Number.isFinite(x)) return String(x); const a = Math.abs(x); return (a >= 100 ? x.toFixed(2) : a >= 1 ? x.toFixed(4) : x.toPrecision(5)).replace(/^-/, "−"); }
   function trim(x) { return Number(x.toPrecision(8)).toString(); }
+  function pct(x) { return `${Math.round(x * 100)}%`; }
 
-  const API = { CFG, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBuildUp, applyMarketAsOne, bonusScore, sortAlerts };
+  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBuildUp, applyMarketAsOne, bonusScore, sortAlerts };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPEngine = API;
 })(typeof self !== "undefined" ? self : this);
