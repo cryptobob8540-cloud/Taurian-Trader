@@ -380,9 +380,21 @@
     // measured against that history's own typical candle so an old volatile spell isn't excused.
     const hist = closedL.slice(-CFG.historyLookback);
     const typH = Math.max(typ, median(hist.map((b) => b.h - b.l)));
+    // v0.3.1 (owner, 5 Dec): a long wick AT the fresh extreme (the flush low on a short, the blow-off high on a long)
+    // is the end of the move, not erratic history: the stop goes beyond the pullback, not behind that wick.
+    // Exempt candles within 2 of the leg's extreme whose wick points mainly toward the extreme.
+    // Wicks mid-trend or against the trend (BIRB, PIEVERSE-style) still count.
+    const h0 = closedL.length - hist.length;
+    let ext = h0; for (let i = h0; i <= n; i++) if (closedL[i].h >= closedL[ext].h) ext = i;
+    const atExtreme = (i) => {
+      if (n - ext > 40 || Math.abs(i - ext) > 2) return false;
+      const b = closedL[i], up = b.h - Math.max(b.o, b.c), down = Math.min(b.o, b.c) - b.l;
+      return up >= 2 * down;
+    };
     let shock = null, spikes = 0;
-    for (const b of hist) {
-      const r = b.h - b.l; if (!(r > 0)) continue;
+    for (let i = h0; i <= n; i++) {
+      const b = closedL[i];
+      const r = b.h - b.l; if (!(r > 0) || atExtreme(i)) continue;
       const wick = (r - Math.abs(b.c - b.o)) / r;
       if (r >= CFG.shockRangeTypical * typH && wick >= 0.5) { shock = shock || b; }
       else if (r >= CFG.spikeRangeTypical * typH && wick >= CFG.spikeWickShare) spikes++;

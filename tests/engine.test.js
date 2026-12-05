@@ -1,0 +1,169 @@
+/* Taurian Trader — rule tests. Run: node tests/engine.test.js
+ * Synthetic charts shaped like the owner's examples (Screenshot log R31–R56). */
+"use strict";
+const G = require("../engine.js");
+let pass = 0, fail = 0;
+function t(name, fn) { try { fn(); pass++; console.log("  ok  " + name); } catch (e) { fail++; console.log("  FAIL " + name + "\n       " + e.message); } }
+function eq(a, b, msg) { if (a !== b) throw new Error(`${msg || ""} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); }
+function ok(c, msg) { if (!c) throw new Error(msg || "expected true"); }
+
+const H = 3600000;
+// Candles from a list of closes: open = previous close, small wicks.
+function candles(closes, { wick = 0.15, start = 0, step = 4 * H, live = true } = {}) {
+  const out = []; let prev = closes[0];
+  closes.forEach((c, i) => { const o = prev; out.push({ t: start + i * step, o, c, h: Math.max(o, c) + wick, l: Math.min(o, c) - wick, closed: true }); prev = c; });
+  if (live) out[out.length - 1].closed = false;
+  return out;
+}
+// Clean uptrend: `cycles` x (up `up` candles, down `down` candles), from price 100.
+function trend({ cycles = 7, up = 7, down = 4, upStep = 1, downStep = 0.9 } = {}) {
+  const cl = []; let p = 100;
+  for (let i = 0; i < 40; i++) { p += 0.4; cl.push(p); } // steady base so EMAs are seeded
+  for (let k = 0; k < cycles; k++) { for (let i = 0; i < up; i++) { p += upStep; cl.push(p); } for (let i = 0; i < down; i++) { p -= downStep; cl.push(p); } }
+  return cl;
+}
+// Trend ending at the top of a leg (so tails can be appended).
+function trendToTop(opts) { const cl = trend(opts); const down = (opts && opts.down) || 4; return cl.slice(0, cl.length - down); }
+function run(closes, extra) {
+  const bars = candles(closes, extra);
+  const closed = bars.filter((b) => b.closed), typ = G.typicalRange(closed), sw = G.swings(closed, typ);
+  return { bars, typ, sw, st: G.stage(bars, typ, sw), q: G.quality(closed, sw, typ) };
+}
+const last = (a) => a[a.length - 1];
+
+console.log("Alert window");
+t("first candles off a fresh high, before touching the zone → Approaching", () => {
+  const cl = trendToTop(); let p = last(cl); cl.push(p -= 0.9, p -= 0.9);
+  const r = run(cl); eq(r.st.stage, "Approaching", r.st.detail);
+});
+t("pullback touching the zone → In the zone", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  const r = run(cl); eq(r.st.stage, "In the zone", r.st.detail);
+});
+t("live candle making a new high → Extended (not yet)", () => {
+  const cl = trendToTop(); cl.push(last(cl) + 1);
+  const r = run(cl); eq(r.st.stage, "Extended", r.st.detail);
+});
+t("after the zone was touched, price moves away again → Left the zone (too late, R31/R36)", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  cl.push(p += 1.4, p += 1.2, p += 0.2);
+  const r = run(cl); eq(r.st.stage, "Left the zone", r.st.detail);
+  ok(!G.ALERT_STAGES.includes(r.st.stage));
+});
+t("a big candle blowing through the 20 EMA ends the alert → Broken (R44)", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 3; i++) cl.push(p -= 0.9);
+  const bars = candles(cl.concat([p - 0.2, p - 0.3]));
+  const k = bars.length - 2; bars[k].l -= 8; // long wick far past the 20 EMA, closed back up
+  const closed = bars.filter((b) => b.closed), typ = G.typicalRange(closed), sw = G.swings(closed, typ);
+  eq(G.stage(bars, typ, sw).stage, "Broken");
+});
+t("wick poking past the 20 EMA but closing in the zone → In the zone, not Through (R52/R56)", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  const bars = candles(cl); const live = bars[bars.length - 1];
+  const closes = bars.map((b) => b.c), e20 = G.ema(closes, 20), e10 = G.ema(closes, 10), n = bars.length - 1;
+  live.l = e20[n] - 0.3; live.c = (e10[n] + e20[n]) / 2; live.o = Math.max(live.o, live.c);
+  const closed = bars.filter((b) => b.closed), typ = G.typicalRange(closed), sw = G.swings(closed, typ);
+  eq(G.stage(bars, typ, sw).stage, "In the zone");
+});
+t("price chopping around the zone with no new high → Sideways, wait (R32/R37/R49)", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  for (let i = 0; i < 9; i++) cl.push(p += (i % 2 ? 0.3 : -0.3));
+  const r = run(cl); eq(r.st.stage, "Sideways", r.st.detail);
+});
+t("a few small candles settling along the zone are still In the zone (R29)", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  cl.push(p += 0.1, p -= 0.1, p += 0.05);
+  const r = run(cl); ok(["In the zone", "Through the zone"].includes(r.st.stage), r.st.stage + ": " + r.st.detail);
+});
+t("shorts are mirrored: a clean downtrend pulling back up → Approaching", () => {
+  const cl = trendToTop(); let p = last(cl); cl.push(p -= 0.9, p -= 0.9);
+  const bars = G.mirror(candles(cl.map((x) => 400 - x)));
+  const closed = bars.filter((b) => b.closed), typ = G.typicalRange(closed), sw = G.swings(closed, typ);
+  eq(G.stage(bars, typ, sw).stage, "Approaching");
+});
+
+console.log("Price-action quality");
+t("clean repeating cycles → A-grade", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  const r = run(cl); eq(r.q.grade, "A-grade", r.q.notes.join("; "));
+});
+t("same trend with repeated wicky spikes in its history → Reject, erratic (R50)", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  const bars = candles(cl);
+  [30, 45, 60, 75].forEach((i) => { bars[bars.length - i].h += 4; bars[bars.length - i].l -= 1; });
+  const closed = bars.filter((b) => b.closed), typ = G.typicalRange(closed), sw = G.swings(closed, typ);
+  eq(G.quality(closed, sw, typ).grade, "Reject");
+});
+t("one huge shock candle in the history → Reject (R15)", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  const bars = candles(cl); bars[bars.length - 50].h += 12;
+  const closed = bars.filter((b) => b.closed), typ = G.typicalRange(closed), sw = G.swings(closed, typ);
+  eq(G.quality(closed, sw, typ).grade, "Reject");
+});
+// Flush + long wick at the fresh extreme, then a bounce toward the zone (5 Dec alt flush: DOS, 2Z, COW, OPN, NEWT, RED…)
+function flushChart(wickDown = 0.5) {
+  const bars = candles(trendToTop({ cycles: 6 }), { live: false });
+  const add = (o, c, h, l) => bars.push({ t: bars.length * 4 * H, o, c, h, l, closed: true });
+  let x = bars[bars.length - 1].c;
+  for (let i = 0; i < 4; i++) { add(x, x + 1.2, x + 1.35, x - 0.15); x += 1.2; }
+  add(x, x + 9, x + 9.2, x - 0.1); x += 9;
+  add(x, x + 1, x + 8, x - wickDown); x += 1;
+  add(x, x - 1.5, x + 0.3, x - 1.7); x -= 1.5; add(x, x - 2, x + 0.2, x - 2.2); x -= 2; add(x, x - 1.5, x + 0.2, x - 1.6);
+  bars[bars.length - 1].closed = false;
+  const closed = bars.filter((b) => b.closed), typ = G.typicalRange(closed), sw = G.swings(closed, typ);
+  return { q: G.quality(closed, sw, typ), st: G.stage(bars, typ, sw) };
+}
+t("long wick at the fresh extreme is not erratic → not rejected (owner, 5 Dec)", () => {
+  const r = flushChart(); ok(r.q.grade !== "Reject", r.q.notes.join("; ")); eq(r.st.stage, "Approaching", r.st.detail);
+});
+t("a wild candle at the extreme with big wicks both ways still rejects (PIEVERSE R15)", () => {
+  eq(flushChart(7).q.grade, "Reject");
+});
+t("wick-dominated candles → not A-grade (R35/R55)", () => {
+  const cl = trendToTop(); let p = last(cl); for (let i = 0; i < 4; i++) cl.push(p -= 0.9);
+  const r = run(cl, { wick: 1.6 }); ok(r.q.grade !== "A-grade", r.q.grade + ": " + r.q.notes.join("; "));
+});
+t("flat drift where the EMAs catch up is not a pullback cycle (R51)", () => {
+  const cl = []; let p = 100;
+  for (let i = 0; i < 40; i++) cl.push(p += 0.4);
+  for (let k = 0; k < 4; k++) { for (let i = 0; i < 5; i++) cl.push(p += 1.2); for (let i = 0; i < 10; i++) cl.push(p += (i % 2 ? 0.05 : -0.05)); }
+  const r = run(cl); ok(r.q.cycles < 2, `counted ${r.q.cycles} cycles`); ok(r.q.grade !== "A-grade");
+});
+
+console.log("MACD");
+t("higher high with a weaker MACD → divergent, fails (R33)", () => {
+  const cl = trendToTop({ cycles: 5, up: 7, upStep: 1.5 }); let p = last(cl);
+  for (let i = 0; i < 5; i++) cl.push(p -= 1.2);
+  for (let i = 0; i < 12; i++) cl.push(p += 0.45); // slow grind to a marginal higher high
+  for (let i = 0; i < 3; i++) cl.push(p -= 0.6);
+  const bars = candles(cl, { live: false });
+  const typ = G.typicalRange(bars), sw = G.swings(bars, typ);
+  const cv = G.convergenceLong(bars, sw, G.macdLine(bars.map((b) => b.c)));
+  eq(cv.pass, false, cv.detail);
+});
+t("clean trend → MACD convergent", () => {
+  const bars = candles(trendToTop(), { live: false });
+  const typ = G.typicalRange(bars), sw = G.swings(bars, typ);
+  eq(G.convergenceLong(bars, sw, G.macdLine(bars.map((b) => b.c))).pass, true);
+});
+
+console.log("Liquidity");
+const flatBars = (n, flat, step) => Array.from({ length: n }, (_, i) => ({ t: i * step, o: 1, c: 1, h: i >= n - flat ? 1 : 1.01, l: 1, closed: true }));
+t("15m entry: one flat 15m candle → too thin (R38)", () => eq(G.liquidity(flatBars(200, 0, 3e5), flatBars(100, 1, 9e5), "15m").pass, false));
+t("1H entry: 2 flat 5m candles, no flat 15m → ok", () => eq(G.liquidity(flatBars(200, 2, 3e5), flatBars(100, 0, 9e5), "1H").pass, true));
+t("1H entry: 3 flat 5m candles → too thin", () => eq(G.liquidity(flatBars(200, 3, 3e5), flatBars(100, 0, 9e5), "1H").pass, false));
+t("Daily entry tolerates a little thin low-TF trading (R40)", () => eq(G.liquidity(flatBars(200, 5, 3e5), flatBars(100, 2, 9e5), "Daily").pass, true));
+
+console.log("Timeframes");
+t("15m is switched on by default", () => eq(G.PRESETS.find((p) => p.entry === "15m").on, true));
+t("16H sorts after Daily for the same symbol and grade (R54/R56)", () => {
+  const a = { entry: "16H", grade: "A-grade", stage: "In the zone", bonuses: {} }, b = { entry: "Daily", grade: "A-grade", stage: "Approaching", bonuses: {} };
+  eq([a, b].sort(G.sortAlerts)[0].entry, "Daily");
+});
+t("2D/4D aggregation still excludes incomplete buckets", () => {
+  const D = 864e5, base = Array.from({ length: 10 }, (_, i) => ({ t: i * D, o: 1, h: 2, l: 0.5, c: 1.5, closed: true }));
+  const agg = G.aggregate(base, D, 2 * D, 10 * D); eq(agg.length, 5); ok(agg.every((b) => b.closed));
+});
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
