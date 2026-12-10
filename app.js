@@ -322,6 +322,19 @@
   const fitHead = () => document.documentElement.style.setProperty("--head", document.querySelector("header").offsetHeight + "px");
   window.addEventListener("resize", fitHead); fitHead();
   $("stopBtn").addEventListener("click", () => state.abort?.abort());
+  // v0.5.2 (owner, 10 Dec): Down / Up arrow keys step through the candidates in the list.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
+    const syms = [...$("list").querySelectorAll(".row")].map((el) => el.dataset.sym);
+    if (!syms.length) return;
+    e.preventDefault();
+    const cur = syms.indexOf(state.selected?.symbol);
+    const next = cur < 0 ? 0 : Math.max(0, Math.min(syms.length - 1, cur + (e.key === "ArrowDown" ? 1 : -1)));
+    if (next === cur) return;
+    select(syms[next]);
+    $("list").querySelector(`.row[data-sym="${CSS.escape(syms[next])}"]`)?.scrollIntoView({ block: "nearest" });
+  });
   // v0.5.1: drag the bar under the chart to set its height; remembered on this device.
   (function chartResize() {
     const wrap = $("chartWrap"), grip = $("chartGrip"); if (!grip) return;
