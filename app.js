@@ -324,6 +324,23 @@
   const fitHead = () => document.documentElement.style.setProperty("--head", document.querySelector("header").offsetHeight + "px");
   window.addEventListener("resize", fitHead); fitHead();
   $("stopBtn").addEventListener("click", () => state.abort?.abort());
+  // v0.5.5 (owner, 11 Dec): export the coins currently shown in the list (A-grade only, or everything, as filtered),
+  // in list order, as TradingView symbols. TradingView accepts a comma-separated paste in a watchlist's "+" box.
+  function tvSymbols() { return [...$("list").querySelectorAll(".row")].map((el) => `BYBIT:${el.dataset.sym}.P`); }
+  $("tvCopy").addEventListener("click", async () => {
+    const syms = tvSymbols(); if (!syms.length) { alertNote("Nothing in the list to copy yet. Run a scan first."); return; }
+    const text = syms.join(",");
+    try { await navigator.clipboard.writeText(text); $("tvText").hidden = true; alertNote(`Copied ${syms.length} coins. In TradingView: open your coloured list → + → paste → Enter.`); }
+    catch { $("tvText").hidden = false; $("tvText").value = text; $("tvText").select(); alertNote("Couldn't copy automatically. The list is selected in the box: press Ctrl+C."); }
+  });
+  $("tvFile").addEventListener("click", () => {
+    const syms = tvSymbols(); if (!syms.length) { alertNote("Nothing in the list to export yet. Run a scan first."); return; }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([syms.join(",")], { type: "text/plain" }));
+    link.download = `Taurian_${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(link); link.click(); link.remove();
+    alertNote(`Downloaded ${syms.length} coins for TradingView's Import list.`);
+  });
   // v0.5.2 (owner, 10 Dec): Down / Up arrow keys step through the candidates in the list.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
