@@ -150,8 +150,11 @@
     const s = state.saved.scan;
     if (!s) return;
     const longA = s.alerts.filter((a) => a.direction === "Long").length, shortA = s.alerts.length - longA;
-    $("summary").innerHTML = `<span>Scanned <b>${s.checked}</b> perps${s.complete ? "" : " (partial)"}</span>
-      <span>Trending: <b class="long">${s.trending.Long} long</b> · <b class="short">${s.trending.Short} short</b> (timeframe checks)</span>
+    $("stats").hidden = false;
+    $("stats").innerHTML = `<div class="stat"><div class="lbl">Markets scanned</div><div class="val cyan">${s.checked}</div></div>
+      <div class="stat"><div class="lbl">Bullish trends</div><div class="val long">${s.trending.Long}</div></div>
+      <div class="stat"><div class="lbl">Bearish trends</div><div class="val short">${s.trending.Short}</div></div>`;
+    $("summary").innerHTML = `${s.complete ? "" : "<span>Partial scan</span>"}
       <span>Alerts: <b class="long">${longA} long</b> · <b class="short">${shortA} short</b></span>
       ${s.thin ? `<span>Dropped as too thin: <b>${s.thin}</b></span>` : ""}
       ${s.market?.dominant ? `<span><b class="${s.market.dominant === "Long" ? "long" : "short"}">Market moving as one: ${s.market.dominant}</b></span>` : ""}
@@ -165,7 +168,7 @@
     const shown = state.saved.showAll ? ["A-grade", "Be aware"] : ["A-grade"];
     if (!state.saved.showAll && groups["Be aware"].length) html += `<div class="note">${groups["Be aware"].length} "Be aware" trends hidden. Switch to "Everything that qualifies" to see them.</div>`;
     for (const g of shown) {
-      html += `<div class="group-title">${g} · ${groups[g].length}</div>`;
+      html += `<div class="group-title ${g === "A-grade" ? "gold" : ""}">${g} · ${groups[g].length}</div>`;
       if (!groups[g].length) html += `<div class="muted small">None this scan.</div>`;
       for (const [sym, list] of groups[g]) {
         const a = list[0], mixed = list.some((x) => x.direction !== a.direction);
@@ -198,10 +201,10 @@
     const tabs = sel.alerts.length > 1 ? `<div class="toolbar">${sel.alerts.map((x, i) => `<button class="chip" aria-pressed="${i === sel.idx}" data-i="${i}">${x.entry}</button>`).join("")}</div>` : "";
     const byTf = {}; a.checks.forEach((c) => (byTf[c.tf] ??= []).push(c));
     const verdict = a.alert
-      ? `<p><b class="pass">Alert</b> · ${esc(a.grade)} · ${stageBadge(a.stage)}</p>`
+      ? `<p><b class="pass">Alert</b> · <span class="${a.grade === "A-grade" ? "grade-a" : ""}">${esc(a.grade)}</span> · ${stageBadge(a.stage)}</p>`
       : `<p><b class="fail">Not an alert</b> · ${esc(!a.trending ? "trend checks failed: " + (a.reason || "") : a.grade === "Reject" ? "price action rejected" : a.liquidity && !a.liquidity.pass ? "too thin to trade" : "outside the alert window (" + (a.stage || "") + ")")}</p>`;
     $("detail").innerHTML = `${tabs}
-      <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction || ""}</span>${a.grade ? " · " + esc(a.grade) : ""}${sel.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
+      <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction || ""}</span>${a.grade ? ` · <span class="${a.grade === "A-grade" ? "grade-a" : ""}">${esc(a.grade)}</span>` : ""}${sel.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
       <div class="small muted">Entry ${a.entry} · Backup ${a.backup} · Context ${a.context}${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
       ${verdict}
       ${a.against ? `<p class="err small">⚠ Against the ${esc(a.against)} trend. Higher timeframes are usually the stronger trend; check that chart first.</p>` : ""}
@@ -279,6 +282,15 @@
       theme: "dark", style: "1", locale: "en", allow_symbol_change: false, hide_side_toolbar: false, withdateranges: true,
       hide_volume: true, // v0.4.1 (owner, 10 Dec): no volume pane on the chart
       studies_overrides: { "volume.volume.transparency": 100, "volume.volume ma.visible": false },
+      // v0.5 theme: slightly brighter purple-tinted chart background, matching candles
+      backgroundColor: "#141428", gridColor: "rgba(139,92,246,0.08)",
+      overrides: {
+        "paneProperties.background": "#141428", "paneProperties.backgroundType": "solid",
+        "paneProperties.vertGridProperties.color": "rgba(139,92,246,0.08)", "paneProperties.horzGridProperties.color": "rgba(139,92,246,0.08)",
+        "mainSeriesProperties.candleStyle.upColor": "#34e8ac", "mainSeriesProperties.candleStyle.downColor": "#ff4785",
+        "mainSeriesProperties.candleStyle.borderUpColor": "#34e8ac", "mainSeriesProperties.candleStyle.borderDownColor": "#ff4785",
+        "mainSeriesProperties.candleStyle.wickUpColor": "#34e8ac", "mainSeriesProperties.candleStyle.wickDownColor": "#ff4785",
+      },
       studies: [
         { id: "MAExp@tv-basicstudies", inputs: { length: 10 } },
         { id: "MAExp@tv-basicstudies", inputs: { length: 20 } },

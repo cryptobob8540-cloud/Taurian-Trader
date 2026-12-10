@@ -4,18 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Taurian Trader</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1511'/%3E%3Cpath d='M6 22 L13 14 L18 18 L26 9' stroke='%2334d399' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b19'/%3E%3Cpath d='M5 8c2 4 5 6 8 6h6c3 0 6-2 8-6-1 5-3 8-6 9l-1 6c-1 2-2 3-4 3s-3-1-4-3l-1-6c-3-1-5-4-6-9z' fill='%238b5cf6'/%3E%3C/svg%3E">
 <style>
-  :root { --bg:#0b1511; --panel:#111d18; --line:#1f2f28; --text:#e6efe9; --muted:#8fa69b; --green:#34d399; --red:#f87171; --amber:#fbbf24; --blue:#60a5fa; }
+  /* v0.5 theme (owner, 10 Dec): "Cyberpunk" — electric purple, neon cyan, emerald longs, hot-pink shorts, gold A-grades. Styling only. */
+  :root {
+    --bg:#0b0b19; --panel:#18182e; --panel2:#1f1f3a; --line:#2b2b4d; --text:#ecebfa; --muted:#9d99c2;
+    --purple:#8b5cf6; --purple-soft:#2a1f52; --cyan:#22d3ee; --green:#34e8ac; --red:#ff4785; --gold:#ffd166;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
-  header { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
-  h1 { font-size:17px; margin:0 8px 0 0; }
-  button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; }
-  button.primary { background:var(--green); color:#04110c; border-color:var(--green); font-weight:600; }
+  body { margin:0; background: radial-gradient(1200px 600px at 10% -10%, #1a1240 0%, transparent 60%), var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; min-height:100vh; }
+  header { position:sticky; top:0; z-index:5; background:rgba(11,11,25,.92); backdrop-filter: blur(6px); border-bottom:1px solid var(--line); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  h1 { font-size:18px; margin:0 8px 0 0; display:flex; align-items:center; gap:8px; letter-spacing:.04em; font-weight:800; }
+  h1 .accent { color:var(--purple); text-shadow: 0 0 12px rgba(139,92,246,.6); }
+  h1 svg { filter: drop-shadow(0 0 6px rgba(139,92,246,.8)); }
+  button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; transition: border-color .15s, box-shadow .15s; }
+  button:hover:not(:disabled) { border-color:var(--purple); }
+  button.primary { background:linear-gradient(135deg, #9b6dff, var(--purple)); color:#fff; border-color:var(--purple); font-weight:700; box-shadow: 0 0 14px rgba(139,92,246,.45); }
   button:disabled { opacity:.5; cursor:default; }
-  .chip { padding:4px 9px; border-radius:999px; font-size:12px; }
-  .chip[aria-pressed="true"] { background:#173b2d; border-color:var(--green); color:var(--green); }
+  .chip { padding:4px 10px; border-radius:999px; font-size:12px; }
+  .chip[aria-pressed="true"] { background:rgba(34,211,238,.12); border-color:var(--cyan); color:var(--cyan); }
   .tfs { display:flex; flex-wrap:wrap; gap:6px; }
   #progress { color:var(--muted); font-size:13px; }
   /* Desktop: list and right-hand column scroll independently; the chart stays put at the top right. */
@@ -28,38 +35,56 @@
   .filters { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
   .check { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
   input[type=text] { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; width:130px; text-transform:uppercase; }
+  input[type=text]:focus, select:focus { outline:none; border-color:var(--purple); box-shadow:0 0 0 2px rgba(139,92,246,.25); }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; }
-  .summary { display:flex; flex-wrap:wrap; gap:8px 16px; font-size:13px; color:var(--muted); }
+  /* market overview stat cards */
+  .stats { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; margin-bottom:10px; }
+  .stat { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .stat .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  .stat .val { font-size:22px; font-weight:800; line-height:1.2; }
+  .stat .val.cyan { color:var(--cyan); } .stat .val.long { color:var(--green); } .stat .val.short { color:var(--red); }
+  .summary { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; color:var(--muted); }
   .summary b { color:var(--text); }
-  .group-title { margin:14px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .group-title { margin:14px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:700; }
+  .group-title.gold { color:var(--gold); }
   .row { display:block; width:100%; text-align:left; margin:6px 0; padding:9px 10px; border-radius:10px; }
-  .row.active { border-color:var(--green); }
+  .row.active { border-color:var(--purple); background:linear-gradient(180deg, var(--purple-soft), var(--panel)); box-shadow: 0 0 0 1px var(--purple), 0 0 16px rgba(139,92,246,.45); }
   .row .top { display:flex; justify-content:space-between; gap:8px; }
-  .row .sym { font-weight:600; }
+  .row .sym { font-weight:700; }
   .long { color:var(--green); } .short { color:var(--red); }
   .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-right:4px; }
-  .b-zone { color:var(--green); border-color:#1e5c44; } .b-appr { color:var(--amber); border-color:#5c4a1e; } .b-thru { color:var(--blue); border-color:#1e3e5c; } .b-off { color:var(--muted); }
+  .b-zone { color:var(--cyan); border-color:rgba(34,211,238,.45); background:rgba(34,211,238,.08); }
+  .b-appr { color:var(--gold); border-color:rgba(255,209,102,.45); background:rgba(255,209,102,.08); }
+  .b-thru { color:var(--purple); border-color:rgba(139,92,246,.55); background:rgba(139,92,246,.1); }
+  .b-off { color:var(--muted); }
+  .grade-a { color:var(--gold); text-shadow:0 0 10px rgba(255,209,102,.35); }
   .muted { color:var(--muted); } .small { font-size:12px; }
-  .bonus-on { color:var(--green); } .bonus-off { color:var(--muted); }
+  .bonus-on { color:var(--gold); } .bonus-off { color:var(--muted); }
   /* v0.4.1 (owner, 10 Dec): chart about 60% as wide on big screens, with the detail panel beside it. */
   @media (min-width: 1200px) {
     #right { display:grid; grid-template-columns: minmax(0, 3fr) minmax(340px, 2fr); grid-template-rows: minmax(0, 1fr); align-items:start; }
     #right #detail { align-self:stretch; overflow-y:auto; min-height:0; }
   }
-  #chartWrap { height: 42vh; min-height: 300px; }
+  .chartPanel { border-color:rgba(139,92,246,.35); box-shadow: 0 0 24px rgba(139,92,246,.12); }
+  #chartWrap { height: 42vh; min-height: 300px; border-radius:8px; overflow:hidden; }
   @media (max-width: 900px) { #chartWrap { height: 55vh; } }
   #tv { width:100%; height:100%; }
   .checks li { margin:3px 0; } .pass { color:var(--green); } .fail { color:var(--red); }
   .toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
-  select { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px; }
+  select { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:6px; }
   .note { font-size:12px; color:var(--muted); margin-top:8px; }
-  .err { color:var(--amber); }
-  a { color:var(--green); }
+  .err { color:var(--gold); }
+  a { color:var(--cyan); }
+  ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-thumb { background:#2e2a55; border-radius:8px; } ::-webkit-scrollbar-track { background:transparent; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Taurian Trader <span class="small muted">v0.4.1</span></h1>
+  <h1>
+    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
+    <span>TAURIAN <span class="accent">TRADER</span></span>
+    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.5</span>
+  </h1>
   <button id="scanBtn" class="primary">Scan market</button>
   <button id="stopBtn" hidden>Stop</button>
   <div class="tfs" id="tfToggles" aria-label="Entry timeframes to scan"></div>
@@ -68,6 +93,7 @@
 <main>
   <section>
     <div class="panel">
+      <div id="stats" class="stats" hidden></div>
       <div class="summary" id="summary">Press Scan market. Scans run only while this page is open.</div>
       <div class="filters">
         <span class="small muted">Show:</span>
