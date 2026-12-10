@@ -160,6 +160,13 @@ t("16H sorts after Daily for the same symbol and grade (R54/R56)", () => {
   const a = { entry: "16H", grade: "A-grade", stage: "In the zone", bonuses: {} }, b = { entry: "Daily", grade: "A-grade", stage: "Approaching", bonuses: {} };
   eq([a, b].sort(G.sortAlerts)[0].entry, "Daily");
 });
+t("1H long against a trending 12H short is flagged and sorted after a same-grade alert (EDGE, 10 Dec)", () => {
+  const mk = (entry, direction, alert) => ({ entry, direction, alert, entryTrend: true, grade: "A-grade", stage: "In the zone", bonuses: {} });
+  const res = [mk("1H", "Long", true), mk("12H", "Short", false), mk("4H", "Short", true)];
+  G.markAgainst(res);
+  eq(res[0].against, "12H short"); eq(res[2].against, null);
+  eq([res[0], res[2]].sort(G.sortAlerts)[0].entry, "4H");
+});
 t("2D/4D aggregation still excludes incomplete buckets", () => {
   const D = 864e5, base = Array.from({ length: 10 }, (_, i) => ({ t: i * D, o: 1, h: 2, l: 0.5, c: 1.5, closed: true }));
   const agg = G.aggregate(base, D, 2 * D, 10 * D); eq(agg.length, 5); ok(agg.every((b) => b.closed));

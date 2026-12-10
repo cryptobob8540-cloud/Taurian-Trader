@@ -86,8 +86,9 @@
           const raw = await fetchNative(m.symbol, intervals, ctl.signal);
           const data = { now: raw.now, native: parseAll(raw.rows, raw.now) };
           let keep = false;
-          for (const p of presets) {
-            const r = G.evaluate(m.symbol, p, data);
+          const all = presets.map((p) => G.evaluate(m.symbol, p, data));
+          G.markAgainst(all);
+          for (const r of all) {
             if (r.trending) trending[r.direction]++;
             if (r.alert) { r.turnover = m.turnover; r.tick = m.tick; results.push(r); keep = true; }
           }
@@ -167,11 +168,13 @@
       html += `<div class="group-title">${g} · ${groups[g].length}</div>`;
       if (!groups[g].length) html += `<div class="muted small">None this scan.</div>`;
       for (const [sym, list] of groups[g]) {
-        const a = list[0];
+        const a = list[0], mixed = list.some((x) => x.direction !== a.direction);
+        const dirTag = (x) => (mixed ? ` <span class="${x.direction === "Long" ? "long" : "short"}">${x.direction}</span>` : "");
         html += `<button class="row panel ${state.selected?.symbol === sym ? "active" : ""}" data-sym="${esc(sym)}">
-          <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span></span>
+          <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
           <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
-          <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>`).join(" ")}</div>
+          <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>${dirTag(x)}`).join(" ")}</div>
+          ${list.some((x) => x.against) ? `<div class="small err">⚠ ${list.filter((x) => x.against).map((x) => `${x.entry} ${x.direction.toLowerCase()} is against the ${x.against} trend`).join(" · ")}</div>` : ""}
           <div class="small muted">${Object.entries(a.bonuses).filter(([, v]) => v.met).map(([k]) => `<span class="bonus-on">+ ${BONUS_NAMES[k]}</span>`).join(" · ") || "No bonuses"}${a.stale ? " · from earlier scan" : ""}</div>
         </button>`;
       }
@@ -201,6 +204,7 @@
       <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction || ""}</span>${a.grade ? " · " + esc(a.grade) : ""}${sel.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
       <div class="small muted">Entry ${a.entry} · Backup ${a.backup} · Context ${a.context}${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
       ${verdict}
+      ${a.against ? `<p class="err small">⚠ Against the ${esc(a.against)} trend. Higher timeframes are usually the stronger trend; check that chart first.</p>` : ""}
       ${a.stage ? `<p>${stageBadge(a.stage)} ${esc(a.stageDetail)}. Next ${a.entry} close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
       ${a.zone ? `<div class="small">Cradle zone ${fmtP(Math.min(a.zone.near, a.zone.far))} – ${fmtP(Math.max(a.zone.near, a.zone.far))}</div>` : ""}
       ${a.qualityNotes ? `<h3 class="group-title">Price action</h3><ul class="small">${a.qualityNotes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}

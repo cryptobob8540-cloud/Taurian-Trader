@@ -489,6 +489,7 @@
     tb.checks.forEach((c) => res.checks.push({ tf: preset.backup, ...c }));
     tc.checks.forEach((c) => res.checks.push({ tf: preset.context, ...c, name: "Context structure" }));
     res.trending = te.pass && tb.pass && tc.pass;
+    res.entryTrend = te.pass; // the entry TF on its own is trending this way (used to flag lower-TF alerts that go against it)
     if (!res.trending) res.reason = res.checks.find((c) => !c.pass)?.detail;
     // Still grade the entry chart when the trend checks fail, so "Check any chart" can show the full picture.
     if (!te.typ) return res;
@@ -557,9 +558,21 @@
   const STAGE_ORDER = { "In the zone": 0, "Through the zone": 1, "Approaching": 2 };
   // v0.3: the owner rarely trades 16H/2D (R47, R53, R54, R56): when a symbol qualifies on several TFs, show those last.
   const TF_RARE = { "16H": 1, "2D": 1 };
+  // v0.3.2 (owner, 10 Dec, EDGE): higher TFs are usually the stronger trend. Alerts against a higher TF that is
+  // trending the other way go last; otherwise the higher TF comes first.
   function sortAlerts(a, b) {
-    return (a.grade === "A-grade" ? 0 : 1) - (b.grade === "A-grade" ? 0 : 1) || (TF_RARE[a.entry] || 0) - (TF_RARE[b.entry] || 0)
+    return (a.grade === "A-grade" ? 0 : 1) - (b.grade === "A-grade" ? 0 : 1) || (a.against ? 1 : 0) - (b.against ? 1 : 0)
+      || (TF_RARE[a.entry] || 0) - (TF_RARE[b.entry] || 0) || TF[b.entry].ms - TF[a.entry].ms
       || (STAGE_ORDER[a.stage] ?? 9) - (STAGE_ORDER[b.stage] ?? 9) || bonusScore(b) - bonusScore(a);
+  }
+  // results = every preset's result for ONE symbol. Marks alerts that go against a higher entry TF trending the other way.
+  function markAgainst(results) {
+    for (const r of results) {
+      if (!r.alert) continue;
+      const opp = results.filter((o) => o.entryTrend && o.direction && o.direction !== r.direction && TF[o.entry].ms > TF[r.entry].ms)
+        .sort((x, y) => TF[y.entry].ms - TF[x.entry].ms)[0];
+      r.against = opp ? `${opp.entry} ${opp.direction.toLowerCase()}` : null;
+    }
   }
 
   // Detail text is written for longs; while evaluating a short, prices are un-mirrored and words swapped.
@@ -571,6 +584,6 @@
   function trim(x) { return Number(x.toPrecision(8)).toString(); }
   function pct(x) { return `${Math.round(x * 100)}%`; }
 
-  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBuildUp, applyMarketAsOne, bonusScore, sortAlerts };
+  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBuildUp, applyMarketAsOne, bonusScore, sortAlerts, markAgainst };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPEngine = API;
 })(typeof self !== "undefined" ? self : this);
