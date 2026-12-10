@@ -41,6 +41,11 @@
   .b-zone { color:var(--green); border-color:#1e5c44; } .b-appr { color:var(--amber); border-color:#5c4a1e; } .b-thru { color:var(--blue); border-color:#1e3e5c; } .b-off { color:var(--muted); }
   .muted { color:var(--muted); } .small { font-size:12px; }
   .bonus-on { color:var(--green); } .bonus-off { color:var(--muted); }
+  /* v0.4.1 (owner, 10 Dec): chart about 60% as wide on big screens, with the detail panel beside it. */
+  @media (min-width: 1200px) {
+    #right { display:grid; grid-template-columns: minmax(0, 3fr) minmax(340px, 2fr); grid-template-rows: minmax(0, 1fr); align-items:start; }
+    #right #detail { align-self:stretch; overflow-y:auto; min-height:0; }
+  }
   #chartWrap { height: 42vh; min-height: 300px; }
   @media (max-width: 900px) { #chartWrap { height: 55vh; } }
   #tv { width:100%; height:100%; }
@@ -54,7 +59,7 @@
 </head>
 <body>
 <header>
-  <h1>Taurian Trader <span class="small muted">v0.4</span></h1>
+  <h1>Taurian Trader <span class="small muted">v0.4.1</span></h1>
   <button id="scanBtn" class="primary">Scan market</button>
   <button id="stopBtn" hidden>Stop</button>
   <div class="tfs" id="tfToggles" aria-label="Entry timeframes to scan"></div>

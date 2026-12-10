@@ -277,6 +277,8 @@
     new window.TradingView.widget({
       container_id: "tv", autosize: true, symbol: `BYBIT:${symbol}.P`, interval: iv, timezone: "Australia/Melbourne",
       theme: "dark", style: "1", locale: "en", allow_symbol_change: false, hide_side_toolbar: false, withdateranges: true,
+      hide_volume: true, // v0.4.1 (owner, 10 Dec): no volume pane on the chart
+      studies_overrides: { "volume.volume.transparency": 100, "volume.volume ma.visible": false },
       studies: [
         { id: "MAExp@tv-basicstudies", inputs: { length: 10 } },
         { id: "MAExp@tv-basicstudies", inputs: { length: 20 } },
