@@ -147,6 +147,15 @@
   function countdown(t) { const ms = t - Date.now(); if (ms <= 0) return "now"; const h = Math.floor(ms / 36e5), m = Math.floor(ms / 6e4) % 60; return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; }
   const BONUS_NAMES = { buildUp: "Lower-TF build-up", round: "Round number", marketAsOne: "Market as one", repeating: "Repeating pattern", backupZone: "Backup in zone" };
 
+  // The list's grouping and order, shared by the list and the TradingView export.
+  function groupScan(s) {
+    const bySymbol = new Map();
+    for (const a of [...s.alerts].sort(G.sortAlerts)) { if (!bySymbol.has(a.symbol)) bySymbol.set(a.symbol, []); bySymbol.get(a.symbol).push(a); }
+    const groups = { "A-grade": [], "Be aware": [] };
+    for (const [sym, list] of bySymbol) groups[list.some((a) => a.grade === "A-grade") ? "A-grade" : "Be aware"].push([sym, list]);
+    return groups;
+  }
+
   function render() {
     const s = state.saved.scan;
     if (!s) return;
@@ -161,10 +170,7 @@
       ${s.market?.dominant ? `<span><b class="${s.market.dominant === "Long" ? "long" : "short"}">Market moving as one: ${s.market.dominant}</b></span>` : ""}
       <span>Scan ${new Date(s.at).toLocaleString("en-AU")}</span>`;
     $("errors").innerHTML = s.errors.length ? `<details><summary>${s.errors.length} symbols couldn't be checked</summary>${s.errors.map(esc).join("<br>")}</details>` : "";
-    const bySymbol = new Map();
-    for (const a of [...s.alerts].sort(G.sortAlerts)) { if (!bySymbol.has(a.symbol)) bySymbol.set(a.symbol, []); bySymbol.get(a.symbol).push(a); }
-    const groups = { "A-grade": [], "Be aware": [] };
-    for (const [sym, list] of bySymbol) groups[list.some((a) => a.grade === "A-grade") ? "A-grade" : "Be aware"].push([sym, list]);
+    const groups = groupScan(s);
     let html = "";
     const shown = state.saved.showAll ? ["A-grade", "Be aware"] : ["A-grade"];
     if (!state.saved.showAll && groups["Be aware"].length) html += `<div class="note">${groups["Be aware"].length} "Be aware" trends hidden. Switch to "Everything that qualifies" to see them.</div>`;
@@ -326,20 +332,26 @@
   $("stopBtn").addEventListener("click", () => state.abort?.abort());
   // v0.5.5 (owner, 11 Dec): export the coins currently shown in the list (A-grade only, or everything, as filtered),
   // in list order, as TradingView symbols. TradingView accepts a comma-separated paste in a watchlist's "+" box.
-  function tvSymbols() { return [...$("list").querySelectorAll(".row")].map((el) => `BYBIT:${el.dataset.sym}.P`); }
-  $("tvCopy").addEventListener("click", async () => {
-    const syms = tvSymbols(); if (!syms.length) { alertNote("Nothing in the list to copy yet. Run a scan first."); return; }
-    const text = syms.join(",");
-    try { await navigator.clipboard.writeText(text); $("tvText").hidden = true; alertNote(`Copied ${syms.length} coins. In TradingView: open your coloured list → + → paste → Enter.`); }
+  // v0.5.6: buttons work regardless of the filter — A-grade only, or both lists (A-grade first, then Be aware).
+  function tvGroups() { const s = state.saved.scan; if (!s) return null; const g = groupScan(s); const t = (l) => l.map(([sym]) => `BYBIT:${sym}.P`); return { a: t(g["A-grade"]), b: t(g["Be aware"]) }; }
+  async function tvCopy(both) {
+    const g = tvGroups(); const syms = g ? (both ? [...g.a, ...g.b] : g.a) : [];
+    if (!syms.length) { alertNote(g ? "No coins in that list this scan." : "Nothing to copy yet. Run a scan first."); return; }
+    const text = syms.join(","), what = both ? `${g.a.length} A-grade + ${g.b.length} Be aware` : `${g.a.length} A-grade`;
+    try { await navigator.clipboard.writeText(text); $("tvText").hidden = true; alertNote(`Copied ${what} coins. In TradingView: open your coloured list → + → paste → Enter.`); }
     catch { $("tvText").hidden = false; $("tvText").value = text; $("tvText").select(); alertNote("Couldn't copy automatically. The list is selected in the box: press Ctrl+C."); }
-  });
+  }
+  $("tvCopy").addEventListener("click", () => tvCopy(false));
+  $("tvCopyBoth").addEventListener("click", () => tvCopy(true));
   $("tvFile").addEventListener("click", () => {
-    const syms = tvSymbols(); if (!syms.length) { alertNote("Nothing in the list to export yet. Run a scan first."); return; }
+    const g = tvGroups(); if (!g || !(g.a.length + g.b.length)) { alertNote("Nothing to export yet. Run a scan first."); return; }
+    // TradingView's Import list understands ###Section headings
+    const parts = []; if (g.a.length) parts.push("###A-grade", ...g.a); if (g.b.length) parts.push("###Be aware", ...g.b);
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([syms.join(",")], { type: "text/plain" }));
+    link.href = URL.createObjectURL(new Blob([parts.join(",")], { type: "text/plain" }));
     link.download = `Taurian_${new Date().toISOString().slice(0, 10)}.txt`;
     document.body.appendChild(link); link.click(); link.remove();
-    alertNote(`Downloaded ${syms.length} coins for TradingView's Import list.`);
+    alertNote(`Downloaded ${g.a.length} A-grade + ${g.b.length} Be aware coins (in two sections) for TradingView's Import list.`);
   });
   // v0.5.2 (owner, 10 Dec): Down / Up arrow keys step through the candidates in the list.
   document.addEventListener("keydown", (e) => {
