@@ -32,8 +32,11 @@
     spikeRangeTypical: 2.5,  // wicky spike = range >= N typical ...
     spikeWickShare: 0.6,     // ... and mostly wick
     maxSpikes: 2,            // more wicky spikes than this in the history = erratic, reject
-    messyOverlap: 0.6, messyProgress: 4, messyWick: 0.55,  // reject thresholds (last 30 candles; overlap = average shared range)
-    aOverlap: 0.45, aWick: 0.45,                           // A-grade must be at least this smooth
+    extremeWickMaxTypical: 6, // earlier flush-extreme wicks are exempt only up to this size (v0.4)
+    birthCandles: 5,         // a shock candle within this many candles of the trend's start counts as a spike (v0.4)
+    messyOverlap: 0.6, messyProgress: 4, messyWick: 0.6,   // reject thresholds (last 30 candles; overlap = average shared range)
+    // v0.4 persistence (tuned on 12 exported charts, 10 Dec): see quality()
+    persist: { minAge: 30, minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9 },
   };
   // v0.3 — liquidity (R38, R40): flat candles (high = low) mean nobody is trading.
   // Low-TF entries are strict; 8H and above tolerate a little thin low-TF trading.
@@ -384,19 +387,28 @@
     // is the end of the move, not erratic history: the stop goes beyond the pullback, not behind that wick.
     // Exempt candles within 2 of the leg's extreme whose wick points mainly toward the extreme.
     // Wicks mid-trend or against the trend (BIRB, PIEVERSE-style) still count.
+    // v0.4 (SUN 12H, 10 Dec): this applies at EVERY swing extreme in the trend (each flush low on a short),
+    // not only the latest one.
     const h0 = closedL.length - hist.length;
     let ext = h0; for (let i = h0; i <= n; i++) if (closedL[i].h >= closedL[ext].h) ext = i;
+    const swingHighs = (sw || []).filter((s) => s.type === "H").map((s) => s.i);
     const atExtreme = (i) => {
-      if (n - ext > 40 || Math.abs(i - ext) > 2) return false;
       const b = closedL[i], up = b.h - Math.max(b.o, b.c), down = Math.min(b.o, b.c) - b.l;
-      return up >= 2 * down;
+      if (up < 2 * down) return false;
+      if (n - ext <= 40 && Math.abs(i - ext) <= 2) return true;                 // the current fresh extreme (v0.3.1)
+      // earlier flush extremes, unless the candle is freakishly large (PIEVERSE-style spikes still count)
+      return swingHighs.some((x) => Math.abs(i - x) <= 2) && b.h - b.l <= CFG.extremeWickMaxTypical * typH;
     };
+    // v0.4 (SUN/TRX 12H): one wild candle as a new trend is born (the break that starts it) is not "erratic
+    // history"; it counts as a spike. Repeated spikes (BIRB) still reject.
+    let trendAge = 0; for (let i = n; i >= 0 && e10[i] > e20[i]; i--) trendAge++;
+    const birthFrom = n - trendAge + 1, birthTo = birthFrom + CFG.birthCandles;
     let shock = null, spikes = 0;
     for (let i = h0; i <= n; i++) {
       const b = closedL[i];
       const r = b.h - b.l; if (!(r > 0) || atExtreme(i)) continue;
       const wick = (r - Math.abs(b.c - b.o)) / r;
-      if (r >= CFG.shockRangeTypical * typH && wick >= 0.5) { shock = shock || b; }
+      if (r >= CFG.shockRangeTypical * typH && wick >= 0.5) { if (i >= birthFrom && i <= birthTo) spikes++; else shock = shock || b; }
       else if (r >= CFG.spikeRangeTypical * typH && wick >= CFG.spikeWickShare) spikes++;
     }
     // messy: EMA crossings, overlap with little progress, or wick-dominated candles over the last 30
@@ -411,20 +423,38 @@
       : overlapShare > CFG.messyOverlap && progress < CFG.messyProgress ? `crowded, overlapping candles (${pct(overlapShare)} overlap) with little progress`
       : wickShare > CFG.messyWick ? `candles are mostly wick (median ${pct(wickShare)})` : "";
     const messy = !!messyWhy;
-    const smooth = overlapShare <= CFG.aOverlap && wickShare <= CFG.aWick && spikes === 0;
+
+    // v0.4 (owner, 10 Dec; tuned on 12 exported charts): what separates his passes from his fails is a clear,
+    // SUSTAINED direction, not candle shape. Passes: EMAs in trend order for 37–87 candles, 70–100% of the last 60
+    // closes on the trend side of the 20 EMA, 20 EMA moving the trend's way on 90–100% of the last 30 candles.
+    // Fails (sideways / not moving in and out / AVGO): 10–22 candles, 43–70%, 53–90%.
+    const P = CFG.persist;
+    let age = 0; for (let i = n; i >= 0 && e10[i] > e20[i]; i--) age++;
+    const w60 = Math.min(60, n), w30 = Math.min(30, n);
+    let side = 0; for (let i = n - w60; i <= n; i++) if (closedL[i].c > e20[i]) side++;
+    const side60 = side / (w60 + 1);
+    let up = 0; for (let i = n - w30 + 1; i <= n; i++) if (e20[i] > e20[i - 1]) up++;
+    const slope30 = up / w30;
+    let path = 0; for (let i = n - w30 + 1; i <= n; i++) path += Math.abs(closedL[i].c - closedL[i - 1].c);
+    const net30 = (closedL[n].c - closedL[n - w30].c) / typ, eff30 = path > 0 ? (closedL[n].c - closedL[n - w30].c) / path : 0;
+    const established = age >= P.minAge && side60 >= P.minSide && slope30 >= P.minSlope;
+    // a young trend (e.g. just after a break) only counts if its move so far is strong and clean
+    const strongYoung = !established && net30 >= P.youngNet && eff30 >= P.youngEff && slope30 >= P.youngSlope;
+    const persistNote = `trend ${age} candles old, ${pct(side60)} of closes on the trend side, 20 EMA steady ${pct(slope30)}`;
 
     let grade;
     if (shock) { grade = "Reject"; notes.push(`Erratic: shock candle (range ${((shock.h - shock.l) / typH).toFixed(1)}× normal, mostly wick) in the last ${hist.length} candles`); }
     else if (spikes > CFG.maxSpikes) { grade = "Reject"; notes.push(`Erratic: ${spikes} big wicky spikes in the last ${hist.length} candles`); }
     else if (messy) { grade = "Reject"; notes.push(`Messy: ${messyWhy}`); }
-    else if (cycles >= 2 && overshoots === 0 && smooth) { grade = "A-grade"; notes.push(`${cycles} clean move-away / return cycles, no overshoots, smooth candles (${pct(overlapShare)} overlap, ${pct(wickShare)} wick)`); }
+    else if (!established && !strongYoung) { grade = "Reject"; notes.push(`No clear, sustained direction: ${persistNote}`); }
+    else if (established && cycles >= 1 && overshoots === 0) { grade = "A-grade"; notes.push(`Clear, sustained trend: ${persistNote}; ${cycles} clean move-away / return cycle${cycles === 1 ? "" : "s"}`); }
     else {
       grade = "Be aware";
+      notes.push(established ? `Sustained trend: ${persistNote}` : `Young trend with a strong, clean move (${net30.toFixed(1)} typical candles, ${pct(eff30)} efficient)`);
       notes.push(`${cycles} completed cycle${cycles === 1 ? "" : "s"}`);
       if (overshoots) notes.push(`${overshoots} return${overshoots === 1 ? "" : "s"} closed well past the 20 EMA (overshoot risk)`);
-      if (!smooth) notes.push(`Not smooth enough for A-grade: ${pct(overlapShare)} overlap, ${pct(wickShare)} wick${spikes ? `, ${spikes} wicky spike${spikes === 1 ? "" : "s"}` : ""}`);
     }
-    return { grade, cycles, overshoots, messy, shock: !!shock, spikes, overlapShare, wickShare, notes };
+    return { grade, cycles, overshoots, messy, shock: !!shock, spikes, overlapShare, wickShare, age, side60, slope30, net30, eff30, notes };
   }
 
   // ---------- Bonuses (Rulebook §10) ----------
