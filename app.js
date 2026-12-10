@@ -13,7 +13,8 @@
   function save() { try { localStorage.setItem(STORE, JSON.stringify(state.saved)); } catch { /* storage full or blocked */ } }
   const state = { saved: load(), running: false, abort: null, selected: null, rawCache: new Map() };
   state.saved.enabled ??= G.PRESETS.filter((p) => p.on).map((p) => p.entry);
-  state.saved.chart ??= { symbol: "BTCUSDT", tf: "4H" };
+  // v0.5.4 (owner, 11 Dec): always open on BTC (keeps the last chart timeframe you used).
+  state.saved.chart = { symbol: "BTCUSDT", tf: state.saved.chart?.tf || "4H" };
   state.saved.showAll ??= false;
   // v0.3: switch the 15m on once for people who already had saved timeframes (owner, 3 Dec). After that it's their choice.
   if (!state.saved.v03) { if (!state.saved.enabled.includes("15m")) state.saved.enabled.unshift("15m"); state.saved.v03 = true; save(); }
