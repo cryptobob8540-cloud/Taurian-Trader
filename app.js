@@ -322,6 +322,19 @@
   const fitHead = () => document.documentElement.style.setProperty("--head", document.querySelector("header").offsetHeight + "px");
   window.addEventListener("resize", fitHead); fitHead();
   $("stopBtn").addEventListener("click", () => state.abort?.abort());
+  // v0.5.1: drag the bar under the chart to set its height; remembered on this device.
+  (function chartResize() {
+    const wrap = $("chartWrap"), grip = $("chartGrip"); if (!grip) return;
+    if (state.saved.chartH) wrap.style.height = state.saved.chartH + "px";
+    let startY = 0, startH = 0;
+    const move = (e) => { const h = Math.max(220, Math.min(window.innerHeight - 120, startH + e.clientY - startY)); wrap.style.height = h + "px"; };
+    const up = () => { document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); wrap.style.pointerEvents = "";
+      state.saved.chartH = Math.round(wrap.getBoundingClientRect().height); save(); };
+    grip.addEventListener("pointerdown", (e) => { e.preventDefault(); startY = e.clientY; startH = wrap.getBoundingClientRect().height;
+      wrap.style.pointerEvents = "none"; // the TradingView iframe would otherwise swallow the drag
+      document.addEventListener("pointermove", move); document.addEventListener("pointerup", up); });
+    grip.addEventListener("dblclick", () => { wrap.style.height = ""; delete state.saved.chartH; save(); }); // double-click = back to default
+  })();
   setInterval(() => document.querySelectorAll("[data-close]").forEach((el) => (el.textContent = countdown(+el.dataset.close))), 1000);
 
   buildToggles(); render(); renderChart();

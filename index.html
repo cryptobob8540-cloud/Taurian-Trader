@@ -66,7 +66,11 @@
     #right #detail { align-self:stretch; overflow-y:auto; min-height:0; }
   }
   .chartPanel { border-color:rgba(139,92,246,.35); box-shadow: 0 0 24px rgba(139,92,246,.12); }
-  #chartWrap { height: 42vh; min-height: 300px; border-radius:8px; overflow:hidden; }
+  /* v0.5.1 (owner, 10 Dec): taller, bottom level with ~the 9th list row on his 1080p screen; drag the handle to fine-tune (remembered). */
+  #chartWrap { height: 65vh; min-height: 220px; border-radius:8px 8px 0 0; overflow:hidden; }
+  #chartGrip { height:12px; cursor:ns-resize; border-radius:0 0 8px 8px; background:var(--panel2); display:flex; align-items:center; justify-content:center; touch-action:none; }
+  #chartGrip::after { content:""; width:44px; height:4px; border-radius:4px; background:rgba(139,92,246,.6); }
+  #chartGrip:hover::after { background:var(--purple); box-shadow:0 0 8px rgba(139,92,246,.8); }
   @media (max-width: 900px) { #chartWrap { height: 55vh; } }
   #tv { width:100%; height:100%; }
   .checks li { margin:3px 0; } .pass { color:var(--green); } .fail { color:var(--red); }
@@ -83,7 +87,7 @@
   <h1>
     <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
     <span>TAURIAN <span class="accent">TRADER</span></span>
-    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.5</span>
+    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.5.1</span>
   </h1>
   <button id="scanBtn" class="primary">Scan market</button>
   <button id="stopBtn" hidden>Stop</button>
@@ -118,6 +122,7 @@
         <a id="tvLink" target="_blank" rel="noopener" class="small">Open in TradingView</a>
       </div>
       <div id="chartWrap"><div id="tv"></div></div>
+      <div id="chartGrip" title="Drag to resize the chart"></div>
     </div>
     <div class="panel" id="detail"><span class="muted">Select an alert to see why it qualified, or check any chart above.</span></div>
   </section>
