@@ -534,6 +534,7 @@
 
     const q = quality(te.closed, te.sw, te.typ);
     res.grade = q.grade; res.qualityNotes = q.notes;
+    res.persist = { age: q.age, side60: q.side60, slope30: q.slope30, cycles: q.cycles }; // for the quality score (v0.5.3)
 
     const bst = tb.typ ? stage(B, tb.typ, tb.sw) : { stage: "not enough history" };
     res.bonuses = {
@@ -585,15 +586,21 @@
 
   const BONUS_WEIGHT = { buildUp: 3, round: 2, marketAsOne: 1, repeating: 1, backupZone: 1 };
   function bonusScore(r) { return Object.entries(r.bonuses || {}).reduce((s, [k, v]) => s + (v.met ? BONUS_WEIGHT[k] || 0 : 0), 0); }
-  const STAGE_ORDER = { "In the zone": 0, "Through the zone": 1, "Approaching": 2 };
-  // v0.3: the owner rarely trades 16H/2D (R47, R53, R54, R56): when a symbol qualifies on several TFs, show those last.
-  const TF_RARE = { "16H": 1, "2D": 1 };
-  // v0.3.2 (owner, 10 Dec, EDGE): higher TFs are usually the stronger trend. Alerts against a higher TF that is
-  // trending the other way go last; otherwise the higher TF comes first.
+  // v0.5.3 (owner, 10 Dec): Approaching before Through the zone.
+  const STAGE_ORDER = { "In the zone": 0, "Approaching": 1, "Through the zone": 2 };
+  // v0.5.3 quality score (0–10 trend + bonuses): how sustained the trend is (age up to 100 candles, closes on the
+  // trend side, steady 20 EMA), clean cycles (up to 3), plus the weighted bonus factors (up to 8).
+  function trendScore(r) {
+    const p = r.persist; if (!p) return 0;
+    return 3 * Math.min(1, p.age / 100) + 2.5 * p.side60 + 2.5 * p.slope30 + 2 * Math.min(3, p.cycles) / 3;
+  }
+  function qualityScore(r) { return trendScore(r) + bonusScore(r); }
+  // Order (owner, 10 Dec): A-grade first; alerts against a higher-TF trend last (v0.3.2); higher TF first
+  // (16H/2D no longer pushed down, v0.5.3); stage; then the quality score.
   function sortAlerts(a, b) {
     return (a.grade === "A-grade" ? 0 : 1) - (b.grade === "A-grade" ? 0 : 1) || (a.against ? 1 : 0) - (b.against ? 1 : 0)
-      || (TF_RARE[a.entry] || 0) - (TF_RARE[b.entry] || 0) || TF[b.entry].ms - TF[a.entry].ms
-      || (STAGE_ORDER[a.stage] ?? 9) - (STAGE_ORDER[b.stage] ?? 9) || bonusScore(b) - bonusScore(a);
+      || TF[b.entry].ms - TF[a.entry].ms
+      || (STAGE_ORDER[a.stage] ?? 9) - (STAGE_ORDER[b.stage] ?? 9) || qualityScore(b) - qualityScore(a);
   }
   // results = every preset's result for ONE symbol. Marks alerts that go against a higher entry TF trending the other way.
   function markAgainst(results) {
@@ -614,6 +621,6 @@
   function trim(x) { return Number(x.toPrecision(8)).toString(); }
   function pct(x) { return `${Math.round(x * 100)}%`; }
 
-  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBuildUp, applyMarketAsOne, bonusScore, sortAlerts, markAgainst };
+  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBuildUp, applyMarketAsOne, bonusScore, trendScore, qualityScore, sortAlerts, markAgainst };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPEngine = API;
 })(typeof self !== "undefined" ? self : this);

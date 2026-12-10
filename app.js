@@ -209,6 +209,7 @@
       ${verdict}
       ${a.against ? `<p class="err small">⚠ Against the ${esc(a.against)} trend. Higher timeframes are usually the stronger trend; check that chart first.</p>` : ""}
       ${a.stage ? `<p>${stageBadge(a.stage)} ${esc(a.stageDetail)}. Next ${a.entry} close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
+      ${a.persist ? `<div class="small">Quality score <b class="${a.grade === "A-grade" ? "grade-a" : ""}">${G.qualityScore(a).toFixed(1)}</b> <span class="muted">(trend ${G.trendScore(a).toFixed(1)} / 10 + bonuses ${G.bonusScore(a)} / 8; ranks setups on the same timeframe and stage)</span></div>` : ""}
       ${a.zone ? `<div class="small">Cradle zone ${fmtP(Math.min(a.zone.near, a.zone.far))} – ${fmtP(Math.max(a.zone.near, a.zone.far))}</div>` : ""}
       ${a.qualityNotes ? `<h3 class="group-title">Price action</h3><ul class="small">${a.qualityNotes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
       ${a.liquidity ? `<div class="small"><span class="${a.liquidity.pass ? (a.liquidity.unknown ? "muted" : "pass") : "fail"}">${a.liquidity.pass ? (a.liquidity.unknown ? "–" : "✓") : "✗"}</span> ${esc(a.liquidity.detail)}</div>` : ""}

@@ -167,6 +167,14 @@ t("1H long against a trending 12H short is flagged and sorted after a same-grade
   eq(res[0].against, "12H short"); eq(res[2].against, null);
   eq([res[0], res[2]].sort(G.sortAlerts)[0].entry, "4H");
 });
+t("sort order: Approaching before Through the zone; 16H/2D not pushed down; quality breaks ties (owner, 10 Dec)", () => {
+  const mk = (entry, stage, age, cycles) => ({ entry, stage, grade: "A-grade", bonuses: {}, persist: { age, side60: 0.9, slope30: 0.9, cycles } });
+  eq([mk("4H", "Through the zone", 80, 2), mk("4H", "Approaching", 80, 2)].sort(G.sortAlerts)[0].stage, "Approaching");
+  eq([mk("4H", "In the zone", 80, 2), mk("2D", "In the zone", 40, 1)].sort(G.sortAlerts)[0].entry, "2D");
+  eq([mk("16H", "In the zone", 30, 1), mk("12H", "In the zone", 90, 3)].sort(G.sortAlerts)[0].entry, "16H");
+  const s = [mk("12H", "In the zone", 35, 1), mk("12H", "In the zone", 95, 3)].sort(G.sortAlerts);
+  eq(s[0].persist.age, 95);
+});
 t("2D/4D aggregation still excludes incomplete buckets", () => {
   const D = 864e5, base = Array.from({ length: 10 }, (_, i) => ({ t: i * D, o: 1, h: 2, l: 0.5, c: 1.5, closed: true }));
   const agg = G.aggregate(base, D, 2 * D, 10 * D); eq(agg.length, 5); ok(agg.every((b) => b.closed));
