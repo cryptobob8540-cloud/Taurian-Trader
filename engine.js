@@ -500,6 +500,10 @@
   function evaluate(symbol, preset, data) {
     const now = data.now;
     const raw = { entry: barsFor(preset.entry, data.native, now), backup: barsFor(preset.backup, data.native, now), context: barsFor(preset.context, data.native, now) };
+    return evaluateBars(symbol, preset, raw);
+  }
+  // Same as evaluate, with the entry / backup / context candles already built (used by the backtest replay).
+  function evaluateBars(symbol, preset, raw) {
     const res = { symbol, entry: preset.entry, backup: preset.backup, context: preset.context, checks: [], qualifies: false, alert: false, trending: false };
     if (raw.entry.length < 30) { res.reason = "Not enough entry history"; return res; }
     // direction from the entry TF's closed EMAs
@@ -621,6 +625,6 @@
   function trim(x) { return Number(x.toPrecision(8)).toString(); }
   function pct(x) { return `${Math.round(x * 100)}%`; }
 
-  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBuildUp, applyMarketAsOne, bonusScore, trendScore, qualityScore, sortAlerts, markAgainst };
+  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBars, evaluateBuildUp, applyMarketAsOne, bonusScore, trendScore, qualityScore, sortAlerts, markAgainst };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPEngine = API;
 })(typeof self !== "undefined" ? self : this);

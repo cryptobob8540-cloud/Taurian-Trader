@@ -1,0 +1,106 @@
+/* Backtest engine tests. Run: node tests/bt.test.js */
+"use strict";
+const fs = require("fs"), path = require("path"), G = require("../engine.js"), BT = require("../bt.js");
+let pass = 0, fail = 0;
+const ok = (name, cond, extra = "") => { cond ? pass++ : fail++; console.log(`  ${cond ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); };
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
+const mk = 0.00018, tk = 0.0005;
+
+// ---- Order maths matches the owner's calculator ----
+ok("EDGE short TP1 (Worst target at the limit) = calculator 0.14565", near(-BT.tp1Price(-0.166167, -0.1865, mk, tk, -1), 0.14565195, 5e-6));
+{
+  const E = 100, S = 95, tp = BT.tp1Price(E, S, mk, tk, 1), r = BT.lossUnit(E, S, mk, tk, 1);
+  ok("full stop = exactly −1R incl. fees", near(BT.pnlUnit(E, S, tk, mk, 1) / r, -1, 1e-12));
+  ok("50% at TP1 + 50% stopped = breakeven", near(0.5 * BT.pnlUnit(E, tp, mk, mk, 1) + 0.5 * BT.pnlUnit(E, S, tk, mk, 1), 0, 1e-9));
+  const Es = -100, Ss = -105, tps = BT.tp1Price(Es, Ss, mk, tk, -1);
+  ok("short (mirrored) breakeven too", near(0.5 * BT.pnlUnit(Es, tps, mk, mk, -1) + 0.5 * BT.pnlUnit(Es, Ss, tk, mk, -1), 0, 1e-9));
+}
+
+// ---- Trade management on a made-up path (long, mirrored space = real) ----
+const bar = (t, o, h, l, c) => ({ t, o, h, l, c, closed: true });
+{
+  const tp = BT.tp1Price(100, 95, mk, tk, 1); // ≈ 105
+  const path1 = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, tp + 1, 99.5, tp + 0.5), bar(2, tp, tp + 3, tp + 1, tp + 2.5),
+    bar(3, tp + 2.5, tp + 3.5, tp + 1.8, tp + 3), bar(4, tp + 3, tp + 3.2, tp + 0.8, tp + 1), bar(5, tp + 1, tp + 4, tp + 0.9, tp + 3.8),
+    bar(6, tp + 3.8, tp + 5, tp + 3, tp + 4.5), bar(7, tp + 4.5, tp + 4.6, tp - 2, tp - 1.5)];
+  const v = BT.manage(path1, 0, 100, 95, 0.01, "trail", 0, mk, tk, 1, 1);
+  ok("TP1 then the runner trails a new swing low and is stopped above breakeven", v.tp1Hit && v.R > 0.5 && v.why === "Runner stopped", `R ${v.R}`);
+  const v100 = BT.manage(path1, 0, 100, 95, 0.01, "tp1", 0, mk, tk, 1, 1);
+  ok("100% at TP1 ≈ +1R", near(v100.R, 1, 0.05), `R ${v100.R}`);
+  const both = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, tp + 1, 94, 99)];
+  ok("a candle hitting the stop and TP1 counts as stopped (conservative)", BT.manage(both, 0, 100, 95, 0.01, "trail", 0, mk, tk, 1, 1).R === -1);
+  const slow = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, 101, 99, 100.5), bar(2, 100.5, 101, 99.5, 100.2), bar(3, 100, 100.4, 96, 96.5)];
+  const two = BT.manage(slow, 0, 100, 95, 0.01, "trail", 2, mk, tk, 1, 1);
+  ok("2-candle rule closes at the 2nd close after the fill when TP1 isn't hit", two.why === "2-candle rule" && two.exitI === 2 && Math.abs(two.R) < 0.1, `R ${two.R}`);
+}
+
+// ---- Account: risk rules ----
+const DAY = 864e5, T0 = Date.UTC(2026, 0, 5, 1); // 12:00 Melbourne
+function sig(sym, tFill, R, opts = {}) {
+  const tp1 = opts.tp1 ?? R > 0.1;
+  const real = tp1 && R < 1.5 ? [{ t: tFill + 3600e3, R: 0.5, tp1: true }, { t: tFill + (opts.len || 7200e3), R: R - 0.5 }] : [{ t: tFill + (opts.len || 7200e3), R }];
+  const v = { realizations: real, R, tp1Hit: tp1, open: false };
+  return { symbol: sym, tf: opts.tf || "4H", dir: "Long", grade: "A-grade", score: opts.score || 5, fib: opts.fib || 0.5, fill: { t: tFill }, variants: { trail: v } };
+}
+const base = { ...BT.DEFAULTS, balance: 10000, riskPct: 1 };
+{
+  const a = BT.account([sig("A", T0, -1), sig("B", T0 + 3 * 3600e3, -1), sig("C", T0 + 5 * 3600e3, 2), sig("D", T0 + DAY, 2), sig("E", T0 + 2 * DAY, 2)], { ...base, splitRisk: false, maxTrades: 5, dailyLimitPct: 1.5 });
+  const take = Object.fromEntries(a.rows.map((r) => [r.s.symbol, r.taken ? "taken" : r.skip]));
+  ok("daily limit: after −2% on the day, the rest of the day is off", take.C.startsWith("Day off"));
+  ok("…and the next day is a day off", take.D.startsWith("Day off"));
+  ok("…trading resumes the day after", take.E === "taken");
+  ok("daysOff counted once", a.stats.daysOff === 1);
+}
+{
+  const a = BT.account([sig("A", T0, 2, { len: 10 * 3600e3, tp1: false }), sig("B", T0 + 3600e3, 2), sig("C", T0 + 3600e3, 2, { score: 9 })], { ...base, dailyLimitPct: 0 });
+  const r = Object.fromEntries(a.rows.map((x) => [x.s.symbol, x]));
+  ok("split rule: a 2nd trade while the 1st still carries risk is skipped", !r.B.taken && !r.C.taken && r.C.skip.includes("split"), r.C.skip);
+  const b = BT.account([sig("B", T0, 2), sig("C", T0, 2)], { ...base, dailyLimitPct: 0 });
+  ok("split rule: two entries at the same time share the risk (0.5% each)", b.rows.every((x) => x.taken && near(x.riskPct, 0.5, 1e-9)));
+  const c = BT.account([sig("A", T0, 2), sig("B", T0 + 4 * 3600e3, 2)], { ...base, dailyLimitPct: 0 });
+  ok("split rule: once the 1st trade's TP1 takes the risk off, the next gets full risk", c.rows[1].taken && near(c.rows[1].riskPct, 1, 1e-9));
+  const d = BT.account([sig("B", T0, 2), sig("C", T0, 2), sig("D", T0, 2, { score: 9 })], { ...base, dailyLimitPct: 0, maxTrades: 2 });
+  ok("max trades at once: the best two are taken", d.rows.find((x) => x.s.symbol === "D").taken && d.rows.filter((x) => x.taken).length === 2);
+  const e = BT.account([sig("B", T0, 2, { tf: "1H" }), sig("B", T0, 2, { tf: "4H" })], { ...base, dailyLimitPct: 0 });
+  ok("one trade per coin at a time (higher timeframe first)", e.rows.filter((x) => x.taken).length === 1 && e.rows.find((x) => x.taken).s.tf === "4H");
+}
+{
+  const seq = [-1, -1, -1, 2, 2, 2, -1].map((R, k) => sig("S" + k, T0 + k * DAY, R));
+  const a = BT.account(seq, { ...base, dailyLimitPct: 0, splitRisk: false, reduceTo: 0.5, winsBack: 2 });
+  const risks = a.rows.map((r) => r.riskPct);
+  ok("losing streak: after 3 losses risk halves, back to full after 2 wins", risks.join(",") === "1,1,1,0.5,0.5,1,1", risks.join(","));
+  const seq2 = [-1, -1, 0, -1, -1].map((R, k) => sig("S" + k, T0 + k * DAY, R, { tp1: R === 0 }));
+  const b = BT.account(seq2, { ...base, dailyLimitPct: 0, splitRisk: false });
+  ok("a breakeven resets the losing streak (setting on)", b.stats.reductions === 0);
+  const c = BT.account(seq2, { ...base, dailyLimitPct: 0, splitRisk: false, beResets: false });
+  ok("…and doesn't when the setting is off", c.stats.reductions === 1);
+}
+{
+  const a = BT.account([sig("A", T0, -1), sig("B", T0 + DAY, 2)], { ...base, dailyLimitPct: 0 });
+  ok("equity and drawdown: −1% then +2%", near(a.stats.end, 10000 * 0.99 * 1.02, 0.01) && near(a.stats.maxDDPct, 1, 1e-9));
+}
+
+// ---- Replay on the real exported charts (smoke): runs, finds orders, never peeks ahead ----
+{
+  const IV = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
+  const dir = path.join(__dirname, "fixtures"); let orders = [], cut = null;
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+    const d = JSON.parse(fs.readFileSync(path.join(dir, f))), native = {};
+    for (const iv in d.bybitRows) native[iv] = G.parseBybit(d.bybitRows[iv], IV[iv], d.now);
+    const p = G.PRESETS.find((x) => x.entry === d.entry);
+    const s = BT.coinSignals(d.symbol, 1e-7, native, d.now, [p], { ...BT.DEFAULTS, grades: "Both" }, 0, Infinity);
+    orders = orders.concat(s);
+    if (d.symbol === "HYPERUSDT") {
+      // no look-ahead: cutting the data after the order's candle must give the same order
+      const o = s[0], cutNow = o.placedT, nat2 = {};
+      for (const iv in native) nat2[iv] = native[iv].filter((b) => b.t + IV[iv] <= cutNow).map((b) => ({ ...b, closed: true }));
+      cut = { o, s2: BT.coinSignals(d.symbol, 1e-7, nat2, cutNow, [p], { ...BT.DEFAULTS, grades: "Both" }, 0, Infinity) };
+    }
+  }
+  ok("replay finds orders on the real charts", orders.length >= 2, `${orders.length} orders`);
+  ok("every order's TP1 sits within the 0.7 fib", orders.every((o) => o.fib <= 0.7));
+  ok("no look-ahead: same order when the later candles are removed", cut && cut.s2.length && cut.s2[0].trigger === cut.o.trigger && cut.s2[0].stop === cut.o.stop && cut.s2[0].grade === cut.o.grade,
+    cut ? `${cut.o.trigger} vs ${cut.s2[0]?.trigger}` : "");
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

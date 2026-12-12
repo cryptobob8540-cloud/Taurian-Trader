@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taurian Trader · Backtest</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b19'/%3E%3Cpath d='M5 8c2 4 5 6 8 6h6c3 0 6-2 8-6-1 5-3 8-6 9l-1 6c-1 2-2 3-4 3s-3-1-4-3l-1-6c-3-1-5-4-6-9z' fill='%238b5cf6'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg:#0b0b19; --panel:#18182e; --panel2:#1f1f3a; --line:#2b2b4d; --text:#ecebfa; --muted:#9d99c2;
+    --purple:#8b5cf6; --purple-soft:#2a1f52; --cyan:#22d3ee; --green:#34e8ac; --red:#ff4785; --gold:#ffd166;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background: radial-gradient(1200px 600px at 10% -10%, #1a1240 0%, transparent 60%), var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; min-height:100vh; }
+  header { position:sticky; top:0; z-index:5; background:rgba(11,11,25,.92); backdrop-filter: blur(6px); border-bottom:1px solid var(--line); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  h1 { font-size:18px; margin:0 8px 0 0; display:flex; align-items:center; gap:8px; letter-spacing:.04em; font-weight:800; }
+  h1 .accent { color:var(--purple); text-shadow: 0 0 12px rgba(139,92,246,.6); }
+  h1 svg { filter: drop-shadow(0 0 6px rgba(139,92,246,.8)); }
+  .tag { font-size:12px; font-weight:700; color:var(--cyan); border:1px solid rgba(34,211,238,.5); border-radius:999px; padding:2px 10px; letter-spacing:.06em; }
+  button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--purple); }
+  button.primary { background:linear-gradient(135deg, #9b6dff, var(--purple)); color:#fff; border-color:var(--purple); font-weight:700; box-shadow: 0 0 14px rgba(139,92,246,.45); }
+  button:disabled { opacity:.5; cursor:default; }
+  .chip { padding:4px 10px; border-radius:999px; font-size:12px; }
+  .chip[aria-pressed="true"] { background:rgba(34,211,238,.12); border-color:var(--cyan); color:var(--cyan); }
+  #progress { color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap:12px; padding:12px; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  #out .panel, .cols > div { overflow-x:auto; min-width:0; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; }
+  .group-title { margin:12px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:700; }
+  .group-title:first-child { margin-top:0; }
+  .field { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:5px 0; font-size:13px; }
+  .field label { color:var(--text); }
+  .field .hint { display:block; color:var(--muted); font-size:11px; }
+  input[type=number], select { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:5px 6px; width:92px; }
+  select { width:auto; max-width:200px; }
+  input:focus, select:focus { outline:none; border-color:var(--purple); box-shadow:0 0 0 2px rgba(139,92,246,.25); }
+  input[type=checkbox] { accent-color: var(--purple); width:16px; height:16px; }
+  .tfs { display:flex; flex-wrap:wrap; gap:6px; }
+  .stats { display:grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .stat { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .stat .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  .stat .val { font-size:20px; font-weight:800; line-height:1.25; }
+  .stat .sub { font-size:11px; color:var(--muted); }
+  .pos { color:var(--green); } .neg { color:var(--red); } .cyan { color:var(--cyan); } .gold { color:var(--gold); }
+  .long { color:var(--green); } .short { color:var(--red); }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; text-transform:uppercase; font-size:11px; letter-spacing:.04em; position:sticky; top:0; background:var(--panel); }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  tr.pick { cursor:pointer; } tr.pick:hover td { background:rgba(139,92,246,.08); }
+  tr.sel td { background:var(--purple-soft); }
+  tr.skipped td { color:var(--muted); }
+  tr.best td:first-child { color:var(--gold); font-weight:700; }
+  .scroll { max-height:520px; overflow:auto; }
+  .note { font-size:12px; color:var(--muted); }
+  .cols { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:12px; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
+  .mark-take { color:var(--green); } .mark-skip { color:var(--red); }
+  textarea { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; font:inherit; padding:6px; }
+  a { color:var(--cyan); }
+  svg text { font-family: system-ui, sans-serif; }
+  .bar { height:6px; border-radius:4px; background:var(--purple); }
+  ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-thumb { background:#2e2a55; border-radius:8px; } ::-webkit-scrollbar-track { background:transparent; }
+</style>
+</head>
+<body>
+<header>
+  <h1>
+    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
+    <span>TAURIAN <span class="accent">TRADER</span></span>
+    <span class="tag">BACKTEST</span>
+    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.6</span>
+  </h1>
+  <button id="runBtn" class="primary">Run backtest</button>
+  <button id="stopBtn" hidden>Stop</button>
+  <a href="index.html" class="small">← Back to the scanner</a>
+  <span id="progress"></span>
+</header>
+<main>
+  <section>
+    <div class="panel" id="settings">
+      <div class="group-title">Market</div>
+      <div class="field"><label for="months">Test period</label><select id="months"><option value="3">Last 3 months</option><option value="6">Last 6 months</option><option value="12">Last 12 months</option><option value="18">Last 18 months</option><option value="24">Last 24 months</option></select></div>
+      <div class="field"><label for="coins">Coins<span class="hint">Biggest by 24h turnover today</span></label><select id="coins"><option value="50">Top 50</option><option value="100">Top 100</option><option value="150">Top 150</option><option value="250">Top 250</option><option value="0">All Bybit USDT perps</option></select></div>
+      <div class="small muted" style="margin:6px 0 4px">Entry timeframes</div>
+      <div class="tfs" id="tfs"></div>
+      <div class="field"><label for="grades">Trade</label><select id="grades"><option value="A-grade">A-grade alerts only</option><option value="Both">A-grade + Be aware</option></select></div>
+      <div class="field"><label for="dirMode">Directions</label><select id="dirMode"><option>Both</option><option>Long only</option><option>Short only</option></select></div>
+
+      <div class="group-title">Entry candle and order</div>
+      <div class="field"><label for="closeFrac">Close in the trade-side … of the candle<span class="hint">Rule A2 (0.30 = 30%)</span></label><input type="number" id="closeFrac" step="0.05" min="0.05" max="1"></div>
+      <div class="field"><label for="maxZone">Max candles in the zone</label><input type="number" id="maxZone" step="1" min="1" max="20"></div>
+      <div class="field"><label for="fibMax">TP1 must be within fib<span class="hint">Rule B (0 = pullback extreme)</span></label><input type="number" id="fibMax" step="0.05" min="0.1" max="2"></div>
+      <div class="field"><label for="againstN">Cancel after … closes against</label><input type="number" id="againstN" step="1" min="1" max="10"></div>
+      <div class="field"><label for="makerPct">Maker fee %</label><input type="number" id="makerPct" step="0.001" min="0"></div>
+      <div class="field"><label for="takerPct">Taker fee %</label><input type="number" id="takerPct" step="0.001" min="0"></div>
+      <div class="field"><label for="slipPct">Stop-limit slippage %</label><input type="number" id="slipPct" step="0.01" min="0"></div>
+
+      <div class="group-title">Managing the trade</div>
+      <div class="field"><label for="exitPlan">Exit plan</label><select id="exitPlan"></select></div>
+      <div class="field"><label for="twoCandle">2-candle rule<span class="hint">Close if TP1 isn't hit within N candles after the fill</span></label><span><input type="checkbox" id="twoCandle"> <input type="number" id="twoN" step="1" min="1" max="10" style="width:56px"></span></div>
+
+      <div class="group-title">Risk rules</div>
+      <div class="field"><label for="balance">Starting balance $</label><input type="number" id="balance" step="100" min="1"></div>
+      <div class="field"><label for="riskPct">Risk per trade %</label><input type="number" id="riskPct" step="0.1" min="0.05"></div>
+      <div class="field"><label for="dailyLimitPct">Daily loss limit %<span class="hint">Stop for the day when hit (0 = off)</span></label><input type="number" id="dailyLimitPct" step="0.1" min="0"></div>
+      <div class="field"><label for="dayOff">…and take the next day off</label><input type="checkbox" id="dayOff"></div>
+      <div class="field"><label for="splitRisk">Split risk<span class="hint">Total risk at once = one trade's risk, shared</span></label><input type="checkbox" id="splitRisk"></div>
+      <div class="field"><label for="maxTrades">Max trades open at once</label><input type="number" id="maxTrades" step="1" min="1" max="20"></div>
+      <div class="field"><label for="streakN">Losses in a row → reduce risk</label><input type="number" id="streakN" step="1" min="1" max="20"></div>
+      <div class="field"><label for="reduceTo">…reduce risk to (share)<span class="hint">0.5 = half</span></label><input type="number" id="reduceTo" step="0.05" min="0.05" max="1"></div>
+      <div class="field"><label for="winsBack">…back to full after … wins</label><input type="number" id="winsBack" step="1" min="1" max="20"></div>
+      <div class="field"><label for="beResets">A breakeven resets the losing streak</label><input type="checkbox" id="beResets"></div>
+      <p class="note">Risk and exit settings update the results instantly. Entry settings re-run the replay on the candles already downloaded (no new download).</p>
+    </div>
+  </section>
+  <section id="out">
+    <div class="panel" id="intro">
+      <p style="margin-top:0"><b>How it works.</b> For every coin and timeframe, the backtest steps through past candles. At each close it runs the scanner exactly as it would have run then, seeing only the candles that existed at that time. When the scanner shows an alert and the candle meets your entry rules, it places the order and manages the trade. Your risk rules are then applied across all coins together, as one account.</p>
+      <p class="note">The scanner page is not changed by anything here. Downloading a year of candles for 100 coins takes a few minutes; keep this tab open while it runs.</p>
+      <p class="note" id="estimate"></p>
+    </div>
+    <div id="results"></div>
+  </section>
+</main>
+<script src="engine.js"></script>
+<script src="bt.js"></script>
+<script src="backtest.js"></script>
+</body>
+</html>
