@@ -403,8 +403,14 @@
     // history"; it counts as a spike. Repeated spikes (BIRB) still reject.
     let trendAge = 0; for (let i = n; i >= 0 && e10[i] > e20[i]; i--) trendAge++;
     const birthFrom = n - trendAge + 1, birthTo = birthFrom + CFG.birthCandles;
+    // v0.6.1 (owner, 12 Dec, ZKC 12H): erratic candles only count INSIDE the trend being traded — after the swing
+    // low (swing high on a short) that starts the current chain of higher lows (lower highs). Whatever happened
+    // before, e.g. a pump that topped out and started the downtrend, doesn't count.
+    const chainLows = (sw || []).filter((s) => s.type === "L");
+    let c0 = chainLows.length - 1; while (c0 > 0 && chainLows[c0 - 1].p < chainLows[c0].p) c0--;
+    const trendFrom = chainLows.length ? Math.max(h0, chainLows[c0].i + 1) : h0;
     let shock = null, spikes = 0;
-    for (let i = h0; i <= n; i++) {
+    for (let i = trendFrom; i <= n; i++) {
       const b = closedL[i];
       const r = b.h - b.l; if (!(r > 0) || atExtreme(i)) continue;
       const wick = (r - Math.abs(b.c - b.o)) / r;
@@ -443,8 +449,8 @@
     const persistNote = `trend ${age} candles old, ${pct(side60)} of closes on the trend side, 20 EMA steady ${pct(slope30)}`;
 
     let grade;
-    if (shock) { grade = "Reject"; notes.push(`Erratic: shock candle (range ${((shock.h - shock.l) / typH).toFixed(1)}× normal, mostly wick) in the last ${hist.length} candles`); }
-    else if (spikes > CFG.maxSpikes) { grade = "Reject"; notes.push(`Erratic: ${spikes} big wicky spikes in the last ${hist.length} candles`); }
+    if (shock) { grade = "Reject"; notes.push(`Erratic: shock candle (range ${((shock.h - shock.l) / typH).toFixed(1)}× normal, mostly wick) within this trend (last ${n - trendFrom + 1} candles)`); }
+    else if (spikes > CFG.maxSpikes) { grade = "Reject"; notes.push(`Erratic: ${spikes} big wicky spikes within this trend (last ${n - trendFrom + 1} candles)`); }
     else if (messy) { grade = "Reject"; notes.push(`Messy: ${messyWhy}`); }
     else if (!established && !strongYoung) { grade = "Reject"; notes.push(`No clear, sustained direction: ${persistNote}`); }
     else if (established && cycles >= 1 && overshoots === 0) { grade = "A-grade"; notes.push(`Clear, sustained trend: ${persistNote}; ${cycles} clean move-away / return cycle${cycles === 1 ? "" : "s"}`); }

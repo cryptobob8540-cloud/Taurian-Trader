@@ -133,5 +133,16 @@ const base = { ...BT.DEFAULTS, balance: 10000, riskPct: 1 };
   ok("no look-ahead: same order when the later candles are removed", cut && cut.s2.length && cut.s2[0].trigger === cut.o.trigger && cut.s2[0].stop === cut.o.stop && cut.s2[0].grade === cut.o.grade,
     cut ? `${cut.o.trigger} vs ${cut.s2[0]?.trigger}` : "");
 }
+// ---- ZKC 12H (owner's real trade, 12 Dec): the 17–18 Nov pump started the downtrend, so it isn't "erratic" ----
+{
+  const IV = { "720": 432e5, D: 864e5 };
+  const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ZKCUSDT_12H_2026-12-12-08-00.json"))), native = {};
+  for (const iv in d.bybitRows) native[iv] = G.parseBybit(d.bybitRows[iv], IV[iv], d.now);
+  const p = G.PRESETS.find((x) => x.entry === "12H");
+  const s = BT.coinSignals(d.symbol, 1e-5, native, d.now, [p], { ...BT.DEFAULTS, closeFrac: 0.4 }, Date.UTC(2026, 11, 1), Date.UTC(2026, 11, 12));
+  const o = s[0], v = o?.variants["trail|swing|0"];
+  ok("ZKC: scanner A-grade despite the earlier pump; order = his trade (trigger 0.01834, stop 0.01899)", o && o.grade === "A-grade" && near(o.trigger, 0.01834, 1e-9) && o.stop === 0.01899, o ? `${o.grade} ${o.trigger} ${o.stop}` : "no order");
+  ok("ZKC: TP1 hit, runner stopped at 0.01899 → breakeven, like his real trade", v && v.tp1Hit && Math.abs(v.R) < 0.05, v ? `R ${v.R}` : "");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
