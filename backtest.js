@@ -13,10 +13,10 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // ---------- settings ----------
-  const NUM = ["closeFrac", "maxZone", "fibMax", "againstN", "makerPct", "takerPct", "slipPct", "twoN", "balance", "riskPct", "dailyLimitPct", "maxTrades", "streakN", "reduceTo", "winsBack"];
+  const NUM = ["spikeMult", "closeFrac", "maxZone", "fibMax", "againstN", "makerPct", "takerPct", "slipPct", "twoN", "balance", "riskPct", "dailyLimitPct", "maxTrades", "streakN", "reduceTo", "winsBack"];
   const BOOL = ["twoCandle", "dayOff", "splitRisk", "beResets"];
   const SEL = ["grades", "dirMode", "exitPlan", "trailMethod", "months", "coins"];
-  const ENTRY_KEYS = ["closeFrac", "maxZone", "fibMax", "againstN", "makerPct", "takerPct", "slipPct", "twoN", "grades", "dirMode"]; // need a re-run of the replay
+  const ENTRY_KEYS = ["spikeMult", "closeFrac", "maxZone", "fibMax", "againstN", "makerPct", "takerPct", "slipPct", "twoN", "grades", "dirMode"]; // need a re-run of the replay
   function loadJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } }
   function saveJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or blocked */ } }
   const saved = loadJSON(STORE, {});

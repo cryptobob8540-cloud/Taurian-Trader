@@ -54,6 +54,17 @@ const bar = (t, o, h, l, c) => ({ t, o, h, l, c, closed: true });
   ok("2-candle rule closes at the 2nd close after the fill when TP1 isn't hit", two.why === "2-candle rule" && two.exitI === 2 && Math.abs(two.R) < 0.1, `R ${two.R}`);
 }
 
+// ---- Abnormal candle filter (LUNA2 2H): a pump candle in the last 30 blocks entries ----
+{
+  const mkBars = (spike) => { const b = []; let p = 100;
+    for (let i = 0; i < 130; i++) { const o = p; p += i % 9 < 6 ? 0.8 : -1.0; if (spike && i === 105) p += 12; b.push({ t: i * 36e5, o, h: Math.max(o, p) + 0.1, l: Math.min(o, p) - 0.1, c: p, closed: true }); }
+    return b; };
+  const F1 = {}, F2 = {};
+  for (const [spike, F] of [[false, F1], [true, F2]]) { const bars = mkBars(spike); BT.coinSignals("T", 0.01, { "60": bars }, 130 * 36e5, [G.PRESETS.find((p) => p.entry === "1H")], { ...BT.DEFAULTS, funnel: F }, 0, Infinity); }
+  const key = Object.keys(F2).find((k) => k.startsWith("Abnormal candle"));
+  ok("a pump candle in the last 30 blocks entry candles; none blocked without it", key && F2[key] > 0 && !Object.keys(F1).some((k) => k.startsWith("Abnormal")), JSON.stringify(F2[key]));
+}
+
 // ---- Account: risk rules ----
 const DAY = 864e5, T0 = Date.UTC(2026, 0, 5, 1); // 12:00 Melbourne
 function sig(sym, tFill, R, opts = {}) {

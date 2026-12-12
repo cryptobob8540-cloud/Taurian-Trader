@@ -92,6 +92,7 @@
 
       <div class="group-title">Entry candle and order</div>
       <div class="field"><label for="closeFrac">Close in the trade-side … of the candle<span class="hint">Rule A2 (0.30 = 30%)</span></label><input type="number" id="closeFrac" step="0.05" min="0.05" max="1"></div>
+      <div class="field"><label for="spikeMult">Skip after an abnormal candle ≥ … × normal<span class="hint">Any candle in the last 30, any shape (0 = off)</span></label><input type="number" id="spikeMult" step="0.5" min="0"></div>
       <div class="field"><label for="maxZone">Max candles in the zone</label><input type="number" id="maxZone" step="1" min="1" max="20"></div>
       <div class="field"><label for="fibMax">TP1 must be within fib<span class="hint">Rule B (0 = pullback extreme)</span></label><input type="number" id="fibMax" step="0.05" min="0.1" max="2"></div>
       <div class="field"><label for="againstN">Cancel after … closes against</label><input type="number" id="againstN" step="1" min="1" max="10"></div>
