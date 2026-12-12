@@ -185,17 +185,29 @@
         real.push({ t: tEnd, R: R(0.5, tp, mk), price: tp, kind: "TP1", tp1: true }); left = 0.5; tp1Done = true;
         if (plan === "beTrail") stop = Math.max(stop, E);
       }
-      // trail behind each new 2-candle swing low that formed after the fill, once price has moved on from it
-      if (tp1Done && k - 2 >= fillI && k - 4 >= 0) {
-        const q = k - 2, l = X[q].l;
-        const pivot = l < X[q - 1].l && l < X[q - 2].l && l <= X[q + 1].l && l <= X[q + 2].l;
-        if (pivot && l - tick > stop && b.c > l) stop = l - tick;
-      }
+      // Trail (owner, 12 Dec, ADA 2H): move the stop behind a new higher low (lower high on a short) only once
+      // it is confirmed: price pulled back to a new low (a candle below the one before it), a candle in the trade's
+      // direction printed after it, and a later candle moved on past that candle. Checked at each close.
+      if (tp1Done) stop = Math.max(stop, trailLevel(X, k, fillI, tick));
       if (twoN && !tp1Done && k - fillI >= twoN) { real.push({ t: tEnd, R: R(left, b.c, tk), price: b.c, kind: "2-candle rule" }); left = 0; why = "2-candle rule"; break; }
     }
     if (left > 0) { const b = X[n - 1]; real.push({ t: b.t + tfMs, R: R(left, b.c, tk), price: b.c, kind: "Still open at the end" }); why = "Still open at the end"; k = n - 1; }
     const total = real.reduce((s, z) => s + z.R, 0);
     return { realizations: real, R: +total.toFixed(3), exitI: Math.min(k, n - 1), exitT: real[real.length - 1].t, tp1Hit: real.some((z) => z.tp1 || z.kind === "TP1 (100%)"), why, open: why === "Still open at the end" };
+  }
+
+  // Most recent confirmed higher low (long view) as of candle k's close, minus a tick; -Infinity if none.
+  // Higher low h: its low is below the previous candle's low (a real pullback) and nothing after it went lower.
+  // Confirmed: some candle from h on closed green (buyers won it; red on a short) and candle k's high beat that candle's high.
+  function trailLevel(X, k, fillI, tick) {
+    let minAfter = X[k].l, bullMinH = Infinity;
+    for (let q = k - 1; q > fillI && q >= k - 40; q--) {
+      const b = X[q];
+      if (b.c > b.o) bullMinH = Math.min(bullMinH, b.h);
+      if (b.l < X[q - 1].l && b.l <= minAfter && X[k].h > bullMinH) return b.l - tick;
+      minAfter = Math.min(minAfter, b.l);
+    }
+    return -Infinity;
   }
 
   // ---------- Phase 2: the account — risk rules across every coin ----------
@@ -279,6 +291,6 @@
     return { stats, rows, curve, byTf: group((r) => r.s.tf), byDir: group((r) => r.s.dir), byMonth: group((r) => dayKey(r.s.fill.t, o.tz).slice(0, 7)) };
   }
 
-  const API = { DEFAULTS, PLANS, coinSignals, account, manage, tp1Price, pnlUnit, lossUnit, dayKey, outcome, rollingMedian, lastClosedBy };
+  const API = { DEFAULTS, PLANS, coinSignals, account, manage, trailLevel, tp1Price, pnlUnit, lossUnit, dayKey, outcome, rollingMedian, lastClosedBy };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.TaurianBT = API;
 })(typeof self !== "undefined" ? self : this);

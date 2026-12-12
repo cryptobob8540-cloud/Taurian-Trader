@@ -1,8 +1,8 @@
 //@version=5
-// Taurian Trader — Cradle strategy backtest (v1, 12 Dec 2026)
+// Taurian Trader — Cradle strategy backtest (v1.1, 12 Dec 2026: confirmed-swing trailing stop)
 // Built from the owner's rules (project notes: GP_Trading_Rulebook, GP_Entry_Calibration, GP_Build_Status).
 // One symbol / one timeframe at a time. Put it on a Bybit perp chart (e.g. BYBIT:EDGEUSDT.P, 1D) and open the Strategy Tester.
-strategy("Taurian Cradle Backtest v1", shorttitle="Taurian BT", overlay=true,
+strategy("Taurian Cradle Backtest v1.1", shorttitle="Taurian BT", overlay=true,
      initial_capital=3428, default_qty_type=strategy.fixed,
      commission_type=strategy.commission.percent, commission_value=0.05,   // TradingView charts one fee on every fill: 0.05% (taker) = slightly conservative
      pyramiding=0, max_bars_back=1000)
@@ -238,10 +238,33 @@ if strategy.position_size != 0 and not na(fullQty)
     tp1Done := math.abs(strategy.position_size) < fullQty * 0.75
     if tp1Done and mgmt == "50% at TP1 + stop to entry + trail"
         runStop := strategy.position_size < 0 ? math.min(runStop, strategy.position_avg_price) : math.max(runStop, strategy.position_avg_price)
-    if tp1Done and strategy.position_size < 0 and not na(ph) and ph < runStop and close < ph
-        runStop := ph + tick                       // new lower high printed and price moved on
-    if tp1Done and strategy.position_size > 0 and not na(pl) and pl > runStop and close > pl
-        runStop := pl - tick
+    // Trail (owner, 12 Dec, ADA 2H): stop goes behind a new lower high only once it's confirmed —
+    // price rallied to a new high (above the candle before it), a bear candle printed after it,
+    // and a later candle moved on below that bear candle. (Mirror for longs.)
+    if tp1Done and strategy.position_size < 0
+        float maxAfter = high
+        float bearMaxLow = na
+        for i = 1 to 40
+            if bar_index - i <= entryBar
+                break
+            if close[i] < open[i]
+                bearMaxLow := na(bearMaxLow) ? low[i] : math.max(bearMaxLow, low[i])
+            if high[i] > high[i + 1] and high[i] >= maxAfter and not na(bearMaxLow) and low < bearMaxLow
+                runStop := math.min(runStop, high[i] + tick)
+                break
+            maxAfter := math.max(maxAfter, high[i])
+    if tp1Done and strategy.position_size > 0
+        float minAfter = low
+        float bullMinHigh = na
+        for i = 1 to 40
+            if bar_index - i <= entryBar
+                break
+            if close[i] > open[i]
+                bullMinHigh := na(bullMinHigh) ? high[i] : math.min(bullMinHigh, high[i])
+            if low[i] < low[i + 1] and low[i] <= minAfter and not na(bullMinHigh) and high > bullMinHigh
+                runStop := math.max(runStop, low[i] - tick)
+                break
+            minAfter := math.min(minAfter, low[i])
     if twoCandle and not tp1Done and bar_index - entryBar + 1 >= twoN
         strategy.close_all(comment="2-candle rule")
 

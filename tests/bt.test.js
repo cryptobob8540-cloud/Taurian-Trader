@@ -25,6 +25,12 @@ const bar = (t, o, h, l, c) => ({ t, o, h, l, c, closed: true });
     bar(6, tp + 3.8, tp + 5, tp + 3, tp + 4.5), bar(7, tp + 4.5, tp + 4.6, tp - 2, tp - 1.5)];
   const v = BT.manage(path1, 0, 100, 95, 0.01, "trail", 0, mk, tk, 1, 1);
   ok("TP1 then the runner trails a new swing low and is stopped above breakeven", v.tp1Hit && v.R > 0.5 && v.why === "Runner stopped", `R ${v.R}`);
+  // ADA 2H (owner, 12 Dec): a higher low that never "moved on" must not move the stop; the next one that does, does.
+  const ada = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, 106, 99.5, 105.5), bar(2, 105.5, 107, 105, 106.5), bar(3, 106.5, 106.8, 104, 104.5),
+    bar(4, 104.5, 105.5, 104.2, 105.2), bar(5, 105.2, 105.4, 103, 103.2), bar(6, 103.2, 103.6, 102.5, 103.4), bar(7, 103.4, 104.5, 103, 104.3), bar(8, 104.3, 104.4, 102, 102.2)];
+  const va = BT.manage(ada, 0, 100, 95, 0.01, "trail", 0, mk, tk, 1, 1);
+  const last = va.realizations[va.realizations.length - 1];
+  ok("trail waits for a confirmed swing (candle in our direction + a candle moving on), ignores the one that didn't move on", last.kind === "Runner stopped" && near(last.price, 102.49, 1e-9), `${last.kind} at ${last.price}`);
   const v100 = BT.manage(path1, 0, 100, 95, 0.01, "tp1", 0, mk, tk, 1, 1);
   ok("100% at TP1 ≈ +1R", near(v100.R, 1, 0.05), `R ${v100.R}`);
   const both = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, tp + 1, 94, 99)];
