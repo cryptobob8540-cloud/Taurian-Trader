@@ -59,7 +59,7 @@ const NOW = Math.max(...Object.values(DATA).map((d) => d.now));
     await page.waitForFunction(() => /Re-ran/.test(document.getElementById("progress").textContent), null, { timeout: 30000 });
     if (klineCalls !== calls) failures.push(`${vp.name}: entry change downloaded again`);
     // compare row click switches plan
-    await page.click('#results tr[data-plan="tp1"][data-two="false"]');
+    await page.click('#results tr[data-plan="tp1"]');
     if ((await page.inputValue("#exitPlan")) !== "tp1") failures.push(`${vp.name}: plan row click didn't switch`);
     await page.screenshot({ path: `/tmp/bt-${vp.name}.png`, fullPage: true });
     if (errs.length) failures.push(`${vp.name}: page errors: ${errs.join(" | ")}`);

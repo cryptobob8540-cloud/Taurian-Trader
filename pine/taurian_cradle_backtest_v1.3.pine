@@ -1,0 +1,329 @@
+//@version=5
+// Taurian Trader — Cradle strategy backtest (v1.3, 12 Dec 2026: trailing method choice; 2R/3R scale-outs; No-TP plan)
+// Built from the owner's rules (project notes: GP_Trading_Rulebook, GP_Entry_Calibration, GP_Build_Status).
+// One symbol / one timeframe at a time. Put it on a Bybit perp chart (e.g. BYBIT:EDGEUSDT.P, 1D) and open the Strategy Tester.
+strategy("Taurian Cradle Backtest v1.3", shorttitle="Taurian BT", overlay=true,
+     initial_capital=3428, default_qty_type=strategy.fixed,
+     commission_type=strategy.commission.percent, commission_value=0.05,   // TradingView charts one fee on every fill: 0.05% (taker) = slightly conservative
+     pyramiding=0, max_bars_back=1000)
+
+// ───────────── Inputs ─────────────
+g1 = "Trend (A-grade rules)"
+minAge   = input.int(30,     "Trend age: candles with EMAs in trend order", group=g1)
+minSide  = input.float(0.65, "Share of last 60 closes on the trend side of the 20 EMA", group=g1)
+minSlope = input.float(0.85, "Share of last 30 candles the 20 EMA moved with the trend", group=g1)
+useStruct= input.bool(true,  "Require structure (HH+HL for longs, LH+LL for shorts)", group=g1)
+useMACD  = input.bool(true,  "Require MACD convergence at the latest swing", group=g1)
+useHTF   = input.bool(true,  "Require backup timeframe EMAs in trend order", group=g1)
+htf      = input.timeframe("D", "Backup timeframe (e.g. 4H entry → 8H/12H/D)", group=g1)
+
+g2 = "Entry candle"
+csLen    = input.int(10,     "Small candle (CSμ): range below median of last N candles", group=g2)
+closeFrac= input.float(0.30, "Close within this fraction of the range on the trade side", group=g2)
+maxZone  = input.int(4,      "Max candles touching the zone this pullback", group=g2)
+fibMax   = input.float(0.70, "TP1 must sit within this fib (0 = pullback extreme, 1 = leg extreme)", group=g2)
+dirMode  = input.string("Both", "Directions", options=["Both", "Long only", "Short only"], group=g2)
+
+g3 = "Risk & fees"
+riskPct  = input.float(1.3,   "Risk per trade % of equity", group=g3)
+mkPct    = input.float(0.018, "Maker fee % (entry + TP1)", group=g3)
+tkPct    = input.float(0.05,  "Taker fee % (stop)", group=g3)
+slipPct  = input.float(0.20,  "Stop-limit slippage % (trigger → limit)", group=g3)
+
+g4 = "Management (backtest these)"
+mgmt     = input.string("50% at TP1 + trail", "Exit plan",
+     options=["50% at TP1 + trail", "50% at TP1 + stop to entry + trail", "50% at TP1 + 25% at 2R + trail", "50% at TP1 + 25% at 3R + trail",
+     "No TP: stop to entry at 1R + trail", "100% at TP1"], group=g4)
+trailMode= input.string("Swing pivot (v1)", "Trailing method", options=["Swing pivot (v1)", "Confirmed lower high (v1.1)"], group=g4)
+twoCandle= input.bool(false, "2-candle rule: close if TP1 not hit in time", group=g4)
+twoN     = input.int(2,      "…number of candles after the fill candle", group=g4)
+
+// ───────────── Core series ─────────────
+mk   = mkPct / 100
+tk   = tkPct / 100
+slip = slipPct / 100
+tick = syminfo.mintick
+
+e10 = ta.ema(close, 10)
+e20 = ta.ema(close, 20)
+[macdL, sigL, histL] = ta.macd(close, 12, 26, 9)
+rng   = high - low
+med10 = ta.percentile_linear_interpolation(rng, csLen, 50)   // CSμ: includes the current candle
+isSmall = rng < med10
+typ   = ta.percentile_linear_interpolation(rng, 20, 50)
+
+// Trend persistence (v0.4 A-grade rules)
+var int ageL = 0
+var int ageS = 0
+ageL := e10 > e20 ? ageL + 1 : 0
+ageS := e10 < e20 ? ageS + 1 : 0
+sideL  = math.sum(close > e20 ? 1 : 0, 61) / 61.0
+sideS  = math.sum(close < e20 ? 1 : 0, 61) / 61.0
+slopeL = math.sum(e20 > e20[1] ? 1 : 0, 30) / 30.0
+slopeS = math.sum(e20 < e20[1] ? 1 : 0, 30) / 30.0
+trendL = ageL >= minAge and sideL >= minSide and slopeL >= minSlope
+trendS = ageS >= minAge and sideS >= minSide and slopeS >= minSlope
+
+// Backup timeframe (closed candles only, no repainting)
+htfE10 = request.security(syminfo.tickerid, htf, ta.ema(close, 10)[1], lookahead=barmerge.lookahead_on)
+htfE20 = request.security(syminfo.tickerid, htf, ta.ema(close, 20)[1], lookahead=barmerge.lookahead_on)
+htfL = not useHTF or htfE10 > htfE20
+htfS = not useHTF or htfE10 < htfE20
+
+// Swings: 2 candles each side (a pullback needs at least 2 candles), with MACD at each swing (±2 candles)
+ph = ta.pivothigh(high, 2, 2)
+pl = ta.pivotlow(low, 2, 2)
+mHiWin = ta.highest(macdL, 5)
+mLoWin = ta.lowest(macdL, 5)
+var float ph1 = na
+var float ph2 = na
+var float mph1 = na
+var float mph2 = na
+var float pl1 = na
+var float pl2 = na
+var float mpl1 = na
+var float mpl2 = na
+if not na(ph)
+    ph2 := ph1
+    mph2 := mph1
+    ph1 := ph
+    mph1 := mHiWin
+if not na(pl)
+    pl2 := pl1
+    mpl2 := mpl1
+    pl1 := pl
+    mpl1 := mLoWin
+structL = not useStruct or (ph1 > ph2 and pl1 > pl2)
+structS = not useStruct or (ph1 < ph2 and pl1 < pl2)
+macdOkL = not useMACD or (mph1 >= mph2 - 0.03 * math.abs(mph2))   // higher high matched by MACD (3% tolerance)
+macdOkS = not useMACD or (mpl1 <= mpl2 + 0.03 * math.abs(mpl2))   // lower low matched by MACD
+
+// ───────────── Leg + pullback tracking ─────────────
+// Short: leg extreme = lowest low of the current leg; pullback high = highest high since then.
+var float legS = na
+var int   legBarS = na
+var float pbS = na
+var int   zoneS = 0
+var bool  usedS = false
+if na(legS) or low < legS or ageS == 1
+    legS := low
+    legBarS := bar_index
+    pbS := na
+    zoneS := 0
+    usedS := false
+else
+    pbS := na(pbS) ? high : math.max(pbS, high)
+    if high >= e10
+        zoneS += 1
+    if high > e20 + typ          // big candle blew through the 20 EMA: setup broken for this leg
+        usedS := true
+
+// Long: mirror
+var float legL = na
+var int   legBarL = na
+var float pbL = na
+var int   zoneL = 0
+var bool  usedL = false
+if na(legL) or high > legL or ageL == 1
+    legL := high
+    legBarL := bar_index
+    pbL := na
+    zoneL := 0
+    usedL := false
+else
+    pbL := na(pbL) ? low : math.min(pbL, low)
+    if low <= e10
+        zoneL += 1
+    if low < e20 - typ
+        usedL := true
+
+// ───────────── Order maths (owner's calculator, all fees included) ─────────────
+f_qty(E, S) => (strategy.equity * riskPct / 100) / (math.abs(S - E) + E * mk + S * tk)
+f_tpShort(E, S) => (2 * E * (1 - mk) - S * (1 + tk)) / (1 + mk)   // whole-trade breakeven: 50% at TP, 50% stopped
+f_tpLong(E, S)  => (2 * E * (1 + mk) - S * (1 - tk)) / (1 - mk)
+
+// Short candidate
+stopS = pbS + tick
+trigS = low - tick
+limS  = trigS * (1 - slip)
+tpS   = f_tpShort(limS, stopS)
+fibLvlS = pbS - fibMax * (pbS - legS)
+eligS = high >= e10 and close <= e20 and isSmall and (close - low) <= closeFrac * rng and
+     zoneS <= maxZone and bar_index - legBarS >= 2 and not na(pbS)
+setupS = dirMode != "Long only" and trendS and htfS and structS and macdOkS and eligS and not usedS and tpS >= fibLvlS
+
+// Long candidate
+stopL = pbL - tick
+trigL = high + tick
+limL  = trigL * (1 + slip)
+tpL   = f_tpLong(limL, stopL)
+fibLvlL = pbL + fibMax * (legL - pbL)
+eligL = low <= e10 and close >= e20 and isSmall and (high - close) <= closeFrac * rng and
+     zoneL <= maxZone and bar_index - legBarL >= 2 and not na(pbL)
+setupL = dirMode != "Short only" and trendL and htfL and structL and macdOkL and eligL and not usedL and tpL <= fibLvlL
+
+// ───────────── Orders and management ─────────────
+var int   pendDir = 0        // -1 short pending, 1 long pending, 0 none
+var float pStop = na
+var float pTp = na
+var float runStop = na
+var int   against = 0
+var int   entryBar = na
+var float fullQty = na
+var bool  tp1Done = false
+var float oQty = na          // order size (explicit exit sizes: 50% / 25% / rest)
+var float xLvl = na          // 2R / 3R scale-out level
+isNoTP = mgmt == "No TP: stop to entry at 1R + trail"
+xR     = mgmt == "50% at TP1 + 25% at 2R + trail" ? 2.0 : mgmt == "50% at TP1 + 25% at 3R + trail" ? 3.0 : 0.0
+inPos = strategy.position_size != 0
+
+// The pending order filled
+if pendDir != 0 and inPos
+    E = strategy.position_avg_price
+    pTp := pendDir == -1 ? f_tpShort(E, pStop) : f_tpLong(E, pStop)   // TP1 from the ACTUAL fill = true breakeven
+    runStop := pStop
+    fullQty := math.abs(strategy.position_size)
+    entryBar := bar_index
+    tp1Done := false
+    xLvl := pendDir == -1 ? E - xR * (pStop - E) : E + xR * (E - pStop)
+    if pendDir == -1
+        usedS := true
+    else
+        usedL := true
+    pendDir := 0
+
+// New order at the entry candle's close
+if not inPos and pendDir == 0
+    if setupS
+        oQty := f_qty(limS, stopS)
+        strategy.entry("S", strategy.short, qty=oQty, stop=trigS, limit=limS)
+        xLvl := limS - xR * (stopS - limS)
+        pendDir := -1
+        pStop := stopS
+        pTp := tpS
+        runStop := stopS
+        against := 0
+    else if setupL
+        oQty := f_qty(limL, stopL)
+        strategy.entry("L", strategy.long, qty=oQty, stop=trigL, limit=limL)
+        xLvl := limL + xR * (limL - stopL)
+        pendDir := 1
+        pStop := stopL
+        pTp := tpL
+        runStop := stopL
+        against := 0
+// Pending, not filled yet (Rule D)
+else if not inPos and pendDir == -1
+    if high >= pStop                              // stop level taken out before entry → cancel
+        strategy.cancel("S")
+        pendDir := 0
+        usedS := true
+    else if setupS                                // new eligible candle → move entry + TP1, keep the stop
+        oQty := f_qty(limS, pStop)
+        strategy.entry("S", strategy.short, qty=oQty, stop=trigS, limit=limS)
+        pTp := f_tpShort(limS, pStop)
+        xLvl := limS - xR * (pStop - limS)
+        against := 0
+    else if close > open                          // closed against the trade
+        against += 1
+        if against >= 2
+            strategy.cancel("S")
+            pendDir := 0
+            usedS := true
+else if not inPos and pendDir == 1
+    if low <= pStop
+        strategy.cancel("L")
+        pendDir := 0
+        usedL := true
+    else if setupL
+        oQty := f_qty(limL, pStop)
+        strategy.entry("L", strategy.long, qty=oQty, stop=trigL, limit=limL)
+        pTp := f_tpLong(limL, pStop)
+        xLvl := limL + xR * (limL - pStop)
+        against := 0
+    else if close < open
+        against += 1
+        if against >= 2
+            strategy.cancel("L")
+            pendDir := 0
+            usedL := true
+
+// Runner management after TP1 (trail on the entry timeframe)
+if strategy.position_size != 0 and not na(fullQty)
+    // tp1Done = the first target is done: TP1 sold, or (No TP plan) price reached the 1R level
+    if isNoTP
+        if not tp1Done and (strategy.position_size < 0 ? low <= pTp : high >= pTp)
+            tp1Done := true
+    else
+        tp1Done := math.abs(strategy.position_size) < fullQty * 0.75
+    if tp1Done and (mgmt == "50% at TP1 + stop to entry + trail" or isNoTP)
+        runStop := strategy.position_size < 0 ? math.min(runStop, strategy.position_avg_price) : math.max(runStop, strategy.position_avg_price)
+    // v1 swing pivot: 2 candles each side, price has closed past it
+    if trailMode == "Swing pivot (v1)" and tp1Done and strategy.position_size < 0 and not na(ph) and ph < runStop and close < ph
+        runStop := ph + tick
+    if trailMode == "Swing pivot (v1)" and tp1Done and strategy.position_size > 0 and not na(pl) and pl > runStop and close > pl
+        runStop := pl - tick
+    // v1.1 confirmed trail (owner, 12 Dec, ADA 2H): stop goes behind a new lower high only once it's confirmed —
+    // price rallied to a new high (above the candle before it), a bear candle printed after it,
+    // and a later candle moved on below that bear candle. (Mirror for longs.)
+    if trailMode != "Swing pivot (v1)" and tp1Done and strategy.position_size < 0
+        float maxAfter = high
+        float bearMaxLow = na
+        for i = 1 to 40
+            if bar_index - i <= entryBar
+                break
+            if close[i] < open[i]
+                bearMaxLow := na(bearMaxLow) ? low[i] : math.max(bearMaxLow, low[i])
+            if high[i] > high[i + 1] and high[i] >= maxAfter and not na(bearMaxLow) and low < bearMaxLow
+                runStop := math.min(runStop, high[i] + tick)
+                break
+            maxAfter := math.max(maxAfter, high[i])
+    if trailMode != "Swing pivot (v1)" and tp1Done and strategy.position_size > 0
+        float minAfter = low
+        float bullMinHigh = na
+        for i = 1 to 40
+            if bar_index - i <= entryBar
+                break
+            if close[i] > open[i]
+                bullMinHigh := na(bullMinHigh) ? high[i] : math.min(bullMinHigh, high[i])
+            if low[i] < low[i + 1] and low[i] <= minAfter and not na(bullMinHigh) and high > bullMinHigh
+                runStop := math.max(runStop, low[i] - tick)
+                break
+            minAfter := math.min(minAfter, low[i])
+    if twoCandle and not tp1Done and bar_index - entryBar + 1 >= twoN
+        strategy.close_all(comment="2-candle rule")
+
+// Exit orders (active from the moment the entry fills)
+// Explicit sizes: 50% at TP1, 25% at 2R/3R (if chosen), the rest trails. All share the current stop.
+if pendDir == -1 or strategy.position_size < 0
+    if mgmt == "100% at TP1"
+        strategy.exit("XS", "S", limit=pTp, stop=pStop)
+    else if isNoTP
+        strategy.exit("Run S", "S", stop=runStop)
+    else
+        strategy.exit("TP1 S", "S", qty=oQty * 0.5, limit=pTp, stop=runStop)
+        if xR > 0
+            strategy.exit("TP2 S", "S", qty=oQty * 0.25, limit=xLvl, stop=runStop)
+        strategy.exit("Run S", "S", qty=oQty * (xR > 0 ? 0.25 : 0.5), stop=runStop)
+if pendDir == 1 or strategy.position_size > 0
+    if mgmt == "100% at TP1"
+        strategy.exit("XL", "L", limit=pTp, stop=pStop)
+    else if isNoTP
+        strategy.exit("Run L", "L", stop=runStop)
+    else
+        strategy.exit("TP1 L", "L", qty=oQty * 0.5, limit=pTp, stop=runStop)
+        if xR > 0
+            strategy.exit("TP2 L", "L", qty=oQty * 0.25, limit=xLvl, stop=runStop)
+        strategy.exit("Run L", "L", qty=oQty * (xR > 0 ? 0.25 : 0.5), stop=runStop)
+
+// ───────────── Visuals ─────────────
+p10 = plot(e10, "EMA 10", color=color.new(#34e8ac, 0))
+p20 = plot(e20, "EMA 20", color=color.new(#ff4785, 0))
+fill(p10, p20, color=color.new(#8b5cf6, 85), title="Cradle zone")
+plotshape(setupS, "Short entry candle", shape.triangledown, location.abovebar, color.new(#ff4785, 0), size=size.tiny)
+plotshape(setupL, "Long entry candle", shape.triangleup, location.belowbar, color.new(#34e8ac, 0), size=size.tiny)
+active = pendDir != 0 or strategy.position_size != 0
+plot(active ? pStop : na, "Stop", color=color.red, style=plot.style_linebr)
+plot(active ? pTp : na, isNoTP ? "1R (stop to entry)" : "TP1", color=color.lime, style=plot.style_linebr)
+plot(active and xR > 0 ? xLvl : na, "2R/3R scale-out", color=color.aqua, style=plot.style_linebr)
+plot(strategy.position_size != 0 and tp1Done ? runStop : na, "Runner stop", color=color.orange, style=plot.style_linebr)

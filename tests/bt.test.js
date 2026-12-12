@@ -23,21 +23,34 @@ const bar = (t, o, h, l, c) => ({ t, o, h, l, c, closed: true });
   const path1 = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, tp + 1, 99.5, tp + 0.5), bar(2, tp, tp + 3, tp + 1, tp + 2.5),
     bar(3, tp + 2.5, tp + 3.5, tp + 1.8, tp + 3), bar(4, tp + 3, tp + 3.2, tp + 0.8, tp + 1), bar(5, tp + 1, tp + 4, tp + 0.9, tp + 3.8),
     bar(6, tp + 3.8, tp + 5, tp + 3, tp + 4.5), bar(7, tp + 4.5, tp + 4.6, tp - 2, tp - 1.5)];
-  const v = BT.manage(path1, 0, 100, 95, 0.01, "trail", 0, mk, tk, 1, 1), vc = BT.manage(path1, 0, 100, 95, 0.01, "trailC", 0, mk, tk, 1, 1);
+  const v = BT.manage(path1, 0, 100, 95, 0.01, "trail", "swing", 0, mk, tk, 1, 1), vc = BT.manage(path1, 0, 100, 95, 0.01, "trail", "confirmed", 0, mk, tk, 1, 1);
   ok("confirmed trail also works on the clean path", vc.tp1Hit && vc.R > 0.5, `R ${vc.R}`);
   ok("TP1 then the runner trails a new swing low and is stopped above breakeven", v.tp1Hit && v.R > 0.5 && v.why === "Runner stopped", `R ${v.R}`);
   // ADA 2H (owner, 12 Dec): a higher low that never "moved on" must not move the stop; the next one that does, does.
   const ada = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, 106, 99.5, 105.5), bar(2, 105.5, 107, 105, 106.5), bar(3, 106.5, 106.8, 104, 104.5),
     bar(4, 104.5, 105.5, 104.2, 105.2), bar(5, 105.2, 105.4, 103, 103.2), bar(6, 103.2, 103.6, 102.5, 103.4), bar(7, 103.4, 104.5, 103, 104.3), bar(8, 104.3, 104.4, 102, 102.2)];
-  const va = BT.manage(ada, 0, 100, 95, 0.01, "trailC", 0, mk, tk, 1, 1);
+  const va = BT.manage(ada, 0, 100, 95, 0.01, "trail", "confirmed", 0, mk, tk, 1, 1);
   const last = va.realizations[va.realizations.length - 1];
   ok("trail waits for a confirmed swing (candle in our direction + a candle moving on), ignores the one that didn't move on", last.kind === "Runner stopped" && near(last.price, 102.49, 1e-9), `${last.kind} at ${last.price}`);
-  const v100 = BT.manage(path1, 0, 100, 95, 0.01, "tp1", 0, mk, tk, 1, 1);
+  const v100 = BT.manage(path1, 0, 100, 95, 0.01, "tp1", "swing", 0, mk, tk, 1, 1);
   ok("100% at TP1 ≈ +1R", near(v100.R, 1, 0.05), `R ${v100.R}`);
+  // scale-outs (owner, 12 Dec): 25% of the original at 2R / 3R; no-TP plan moves the stop to entry at 1R
+  const up = [bar(0, 99, 100.5, 98.5, 100)]; for (let k = 1; k <= 8; k++) up.push(bar(k, 100 + (k - 1) * 2, 100 + k * 2 + 0.5, 100 + (k - 1) * 2 - 0.2, 100 + k * 2));
+  up.push(bar(9, 116, 116.2, 99, 99.5));
+  const s2 = BT.manage(up, 0, 100, 95, 0.01, "s2R", "swing", 0, mk, tk, 1, 1), s3 = BT.manage(up, 0, 100, 95, 0.01, "s3R", "swing", 0, mk, tk, 1, 1);
+  const at = (v, kind) => v.realizations.find((z) => z.kind === kind);
+  ok("2R plan sells 25% at 2R (110)", at(s2, "2R scale-out") && near(at(s2, "2R scale-out").price, 110, 1e-9) && near(at(s2, "2R scale-out").R, 0.25 * BT.pnlUnit(100, 110, mk, mk, 1) / BT.lossUnit(100, 95, mk, tk, 1), 1e-9));
+  ok("3R plan sells 25% at 3R (115)", at(s3, "3R scale-out") && near(at(s3, "3R scale-out").price, 115, 1e-9));
+  ok("after the scale-out 25% is left for the trail", near(s2.realizations.reduce((x, z) => x + (z.kind === "TP1" ? 0.5 : z.kind.endsWith("scale-out") ? 0.25 : 0), 0), 0.75, 1e-9));
+  const nt = BT.manage(up, 0, 100, 95, 0.01, "noTP", "swing", 0, mk, tk, 1, 1);
+  ok("no-TP plan: nothing sold at 1R, the whole position rides on with the stop at entry", !at(nt, "TP1") && at(nt, "1R reached: stop to entry") && nt.realizations.length === 2, `R ${nt.R}`);
+  const flat = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, 106, 99.6, 105.5), bar(2, 105.5, 105.6, 99, 99.2)];
+  const ntBE = BT.manage(flat, 0, 100, 95, 0.01, "noTP", "swing", 0, mk, tk, 1, 1);
+  ok("no-TP plan: if price falls back after 1R it's stopped at entry (≈0R minus fees)", ntBE.R < 0 && ntBE.R > -0.1, `R ${ntBE.R}`);
   const both = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, tp + 1, 94, 99)];
-  ok("a candle hitting the stop and TP1 counts as stopped (conservative)", BT.manage(both, 0, 100, 95, 0.01, "trail", 0, mk, tk, 1, 1).R === -1);
+  ok("a candle hitting the stop and TP1 counts as stopped (conservative)", BT.manage(both, 0, 100, 95, 0.01, "trail", "swing", 0, mk, tk, 1, 1).R === -1);
   const slow = [bar(0, 99, 100.5, 98.5, 100), bar(1, 100, 101, 99, 100.5), bar(2, 100.5, 101, 99.5, 100.2), bar(3, 100, 100.4, 96, 96.5)];
-  const two = BT.manage(slow, 0, 100, 95, 0.01, "trail", 2, mk, tk, 1, 1);
+  const two = BT.manage(slow, 0, 100, 95, 0.01, "trail", "swing", 2, mk, tk, 1, 1);
   ok("2-candle rule closes at the 2nd close after the fill when TP1 isn't hit", two.why === "2-candle rule" && two.exitI === 2 && Math.abs(two.R) < 0.1, `R ${two.R}`);
 }
 
@@ -47,7 +60,7 @@ function sig(sym, tFill, R, opts = {}) {
   const tp1 = opts.tp1 ?? R > 0.1;
   const real = tp1 && R < 1.5 ? [{ t: tFill + 3600e3, R: 0.5, tp1: true }, { t: tFill + (opts.len || 7200e3), R: R - 0.5 }] : [{ t: tFill + (opts.len || 7200e3), R }];
   const v = { realizations: real, R, tp1Hit: tp1, open: false };
-  return { symbol: sym, tf: opts.tf || "4H", dir: "Long", grade: "A-grade", score: opts.score || 5, fib: opts.fib || 0.5, fill: { t: tFill }, variants: { trail: v } };
+  return { symbol: sym, tf: opts.tf || "4H", dir: "Long", grade: "A-grade", score: opts.score || 5, fib: opts.fib || 0.5, fill: { t: tFill }, variants: { "trail|swing|0": v } };
 }
 const base = { ...BT.DEFAULTS, balance: 10000, riskPct: 1 };
 {

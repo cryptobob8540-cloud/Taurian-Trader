@@ -1,8 +1,8 @@
 //@version=5
-// Taurian Trader — Cradle strategy backtest (v1.2, 12 Dec 2026: choice of trailing method)
+// Taurian Trader — Cradle strategy backtest (v1.3, 12 Dec 2026: trailing method choice; 2R/3R scale-outs; No-TP plan)
 // Built from the owner's rules (project notes: GP_Trading_Rulebook, GP_Entry_Calibration, GP_Build_Status).
 // One symbol / one timeframe at a time. Put it on a Bybit perp chart (e.g. BYBIT:EDGEUSDT.P, 1D) and open the Strategy Tester.
-strategy("Taurian Cradle Backtest v1.2", shorttitle="Taurian BT", overlay=true,
+strategy("Taurian Cradle Backtest v1.3", shorttitle="Taurian BT", overlay=true,
      initial_capital=3428, default_qty_type=strategy.fixed,
      commission_type=strategy.commission.percent, commission_value=0.05,   // TradingView charts one fee on every fill: 0.05% (taker) = slightly conservative
      pyramiding=0, max_bars_back=1000)
@@ -31,8 +31,9 @@ tkPct    = input.float(0.05,  "Taker fee % (stop)", group=g3)
 slipPct  = input.float(0.20,  "Stop-limit slippage % (trigger → limit)", group=g3)
 
 g4 = "Management (backtest these)"
-mgmt     = input.string("50% at TP1 + trail swings", "Exit plan",
-     options=["50% at TP1 + trail swings", "50% at TP1 + stop to entry + trail", "100% at TP1"], group=g4)
+mgmt     = input.string("50% at TP1 + trail", "Exit plan",
+     options=["50% at TP1 + trail", "50% at TP1 + stop to entry + trail", "50% at TP1 + 25% at 2R + trail", "50% at TP1 + 25% at 3R + trail",
+     "No TP: stop to entry at 1R + trail", "100% at TP1"], group=g4)
 trailMode= input.string("Swing pivot (v1)", "Trailing method", options=["Swing pivot (v1)", "Confirmed lower high (v1.1)"], group=g4)
 twoCandle= input.bool(false, "2-candle rule: close if TP1 not hit in time", group=g4)
 twoN     = input.int(2,      "…number of candles after the fill candle", group=g4)
@@ -170,6 +171,10 @@ var int   against = 0
 var int   entryBar = na
 var float fullQty = na
 var bool  tp1Done = false
+var float oQty = na          // order size (explicit exit sizes: 50% / 25% / rest)
+var float xLvl = na          // 2R / 3R scale-out level
+isNoTP = mgmt == "No TP: stop to entry at 1R + trail"
+xR     = mgmt == "50% at TP1 + 25% at 2R + trail" ? 2.0 : mgmt == "50% at TP1 + 25% at 3R + trail" ? 3.0 : 0.0
 inPos = strategy.position_size != 0
 
 // The pending order filled
@@ -180,6 +185,7 @@ if pendDir != 0 and inPos
     fullQty := math.abs(strategy.position_size)
     entryBar := bar_index
     tp1Done := false
+    xLvl := pendDir == -1 ? E - xR * (pStop - E) : E + xR * (E - pStop)
     if pendDir == -1
         usedS := true
     else
@@ -189,14 +195,18 @@ if pendDir != 0 and inPos
 // New order at the entry candle's close
 if not inPos and pendDir == 0
     if setupS
-        strategy.entry("S", strategy.short, qty=f_qty(limS, stopS), stop=trigS, limit=limS)
+        oQty := f_qty(limS, stopS)
+        strategy.entry("S", strategy.short, qty=oQty, stop=trigS, limit=limS)
+        xLvl := limS - xR * (stopS - limS)
         pendDir := -1
         pStop := stopS
         pTp := tpS
         runStop := stopS
         against := 0
     else if setupL
-        strategy.entry("L", strategy.long, qty=f_qty(limL, stopL), stop=trigL, limit=limL)
+        oQty := f_qty(limL, stopL)
+        strategy.entry("L", strategy.long, qty=oQty, stop=trigL, limit=limL)
+        xLvl := limL + xR * (limL - stopL)
         pendDir := 1
         pStop := stopL
         pTp := tpL
@@ -209,8 +219,10 @@ else if not inPos and pendDir == -1
         pendDir := 0
         usedS := true
     else if setupS                                // new eligible candle → move entry + TP1, keep the stop
-        strategy.entry("S", strategy.short, qty=f_qty(limS, pStop), stop=trigS, limit=limS)
+        oQty := f_qty(limS, pStop)
+        strategy.entry("S", strategy.short, qty=oQty, stop=trigS, limit=limS)
         pTp := f_tpShort(limS, pStop)
+        xLvl := limS - xR * (pStop - limS)
         against := 0
     else if close > open                          // closed against the trade
         against += 1
@@ -224,8 +236,10 @@ else if not inPos and pendDir == 1
         pendDir := 0
         usedL := true
     else if setupL
-        strategy.entry("L", strategy.long, qty=f_qty(limL, pStop), stop=trigL, limit=limL)
+        oQty := f_qty(limL, pStop)
+        strategy.entry("L", strategy.long, qty=oQty, stop=trigL, limit=limL)
         pTp := f_tpLong(limL, pStop)
+        xLvl := limL + xR * (limL - pStop)
         against := 0
     else if close < open
         against += 1
@@ -236,8 +250,13 @@ else if not inPos and pendDir == 1
 
 // Runner management after TP1 (trail on the entry timeframe)
 if strategy.position_size != 0 and not na(fullQty)
-    tp1Done := math.abs(strategy.position_size) < fullQty * 0.75
-    if tp1Done and mgmt == "50% at TP1 + stop to entry + trail"
+    // tp1Done = the first target is done: TP1 sold, or (No TP plan) price reached the 1R level
+    if isNoTP
+        if not tp1Done and (strategy.position_size < 0 ? low <= pTp : high >= pTp)
+            tp1Done := true
+    else
+        tp1Done := math.abs(strategy.position_size) < fullQty * 0.75
+    if tp1Done and (mgmt == "50% at TP1 + stop to entry + trail" or isNoTP)
         runStop := strategy.position_size < 0 ? math.min(runStop, strategy.position_avg_price) : math.max(runStop, strategy.position_avg_price)
     // v1 swing pivot: 2 candles each side, price has closed past it
     if trailMode == "Swing pivot (v1)" and tp1Done and strategy.position_size < 0 and not na(ph) and ph < runStop and close < ph
@@ -275,18 +294,27 @@ if strategy.position_size != 0 and not na(fullQty)
         strategy.close_all(comment="2-candle rule")
 
 // Exit orders (active from the moment the entry fills)
+// Explicit sizes: 50% at TP1, 25% at 2R/3R (if chosen), the rest trails. All share the current stop.
 if pendDir == -1 or strategy.position_size < 0
     if mgmt == "100% at TP1"
         strategy.exit("XS", "S", limit=pTp, stop=pStop)
+    else if isNoTP
+        strategy.exit("Run S", "S", stop=runStop)
     else
-        strategy.exit("TP1 S", "S", qty_percent=50, limit=pTp, stop=pStop)
-        strategy.exit("Run S", "S", qty_percent=100, stop=runStop)
+        strategy.exit("TP1 S", "S", qty=oQty * 0.5, limit=pTp, stop=runStop)
+        if xR > 0
+            strategy.exit("TP2 S", "S", qty=oQty * 0.25, limit=xLvl, stop=runStop)
+        strategy.exit("Run S", "S", qty=oQty * (xR > 0 ? 0.25 : 0.5), stop=runStop)
 if pendDir == 1 or strategy.position_size > 0
     if mgmt == "100% at TP1"
         strategy.exit("XL", "L", limit=pTp, stop=pStop)
+    else if isNoTP
+        strategy.exit("Run L", "L", stop=runStop)
     else
-        strategy.exit("TP1 L", "L", qty_percent=50, limit=pTp, stop=pStop)
-        strategy.exit("Run L", "L", qty_percent=100, stop=runStop)
+        strategy.exit("TP1 L", "L", qty=oQty * 0.5, limit=pTp, stop=runStop)
+        if xR > 0
+            strategy.exit("TP2 L", "L", qty=oQty * 0.25, limit=xLvl, stop=runStop)
+        strategy.exit("Run L", "L", qty=oQty * (xR > 0 ? 0.25 : 0.5), stop=runStop)
 
 // ───────────── Visuals ─────────────
 p10 = plot(e10, "EMA 10", color=color.new(#34e8ac, 0))
@@ -296,5 +324,6 @@ plotshape(setupS, "Short entry candle", shape.triangledown, location.abovebar, c
 plotshape(setupL, "Long entry candle", shape.triangleup, location.belowbar, color.new(#34e8ac, 0), size=size.tiny)
 active = pendDir != 0 or strategy.position_size != 0
 plot(active ? pStop : na, "Stop", color=color.red, style=plot.style_linebr)
-plot(active ? pTp : na, "TP1", color=color.lime, style=plot.style_linebr)
+plot(active ? pTp : na, isNoTP ? "1R (stop to entry)" : "TP1", color=color.lime, style=plot.style_linebr)
+plot(active and xR > 0 ? xLvl : na, "2R/3R scale-out", color=color.aqua, style=plot.style_linebr)
 plot(strategy.position_size != 0 and tp1Done ? runStop : na, "Runner stop", color=color.orange, style=plot.style_linebr)

@@ -15,17 +15,20 @@
   // ---------- settings ----------
   const NUM = ["closeFrac", "maxZone", "fibMax", "againstN", "makerPct", "takerPct", "slipPct", "twoN", "balance", "riskPct", "dailyLimitPct", "maxTrades", "streakN", "reduceTo", "winsBack"];
   const BOOL = ["twoCandle", "dayOff", "splitRisk", "beResets"];
-  const SEL = ["grades", "dirMode", "exitPlan", "months", "coins"];
+  const SEL = ["grades", "dirMode", "exitPlan", "trailMethod", "months", "coins"];
   const ENTRY_KEYS = ["closeFrac", "maxZone", "fibMax", "againstN", "makerPct", "takerPct", "slipPct", "twoN", "grades", "dirMode"]; // need a re-run of the replay
   function loadJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } }
   function saveJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or blocked */ } }
   const saved = loadJSON(STORE, {});
   const opts = { ...BT.DEFAULTS, months: "12", coins: "100", tfs: DEFAULT_TFS, ...saved };
+  if (!BT.PLANS[opts.exitPlan]) { if (/C$/.test(opts.exitPlan)) opts.trailMethod = "confirmed"; opts.exitPlan = BT.PLANS[opts.exitPlan.replace(/C$/, "")] ? opts.exitPlan.replace(/C$/, "") : "trail"; }
+  if (!BT.METHODS[opts.trailMethod]) opts.trailMethod = "swing";
   const marks = loadJSON(MARKS, {});
   const state = { running: false, abort: null, cache: new Map(), universe: null, signals: null, funnel: null, ranWith: null, result: null, filter: "taken", sel: null, rows: [] };
 
   function buildForm() {
     $("exitPlan").innerHTML = Object.entries(BT.PLANS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+    $("trailMethod").innerHTML = Object.entries(BT.METHODS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
     $("tfs").innerHTML = G.PRESETS.map((p) => `<button class="chip" data-tf="${p.entry}" aria-pressed="${opts.tfs.includes(p.entry)}" title="${p.entry} entry · ${p.backup} backup · ${p.context} context">${p.entry}</button>`).join("");
     $("tfs").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
       const tf = b.dataset.tf; opts.tfs = opts.tfs.includes(tf) ? opts.tfs.filter((x) => x !== tf) : [...opts.tfs, tf];
@@ -188,8 +191,8 @@
     if (!state.signals) return;
     state.result = BT.account(state.signals, opts);
     state.compare = [];
-    for (const plan of Object.keys(BT.PLANS)) for (const two of [false, true]) {
-      const key = plan + (two ? "|2" : ""); state.compare.push({ key, plan, two, s: BT.account(state.signals, opts, key).stats });
+    for (const plan of Object.keys(BT.PLANS)) for (const method of plan === "tp1" ? ["swing"] : Object.keys(BT.METHODS)) {
+      const key = BT.variantKey(plan, method, opts.twoCandle); state.compare.push({ key, plan, method, s: BT.account(state.signals, opts, key).stats });
     }
     render();
   }
@@ -200,7 +203,7 @@
     const pf = s.profitFactor === Infinity ? "∞" : s.profitFactor.toFixed(2);
     const period = ran ? `${fmtT(ran.w.fromT).slice(0, 9)} – ${fmtT(ran.w.toT).slice(0, 9)}` : "";
     let html = `<div class="panel">
-      <div class="toolbar"><b>${esc(BT.PLANS[opts.exitPlan])}${opts.twoCandle ? ` + ${opts.twoN}-candle rule` : ""}</b><span class="small muted">${ran ? `${ran.coins.length} coins · ${period} · ${presets().map((p) => p.entry).join(", ")}` : ""}</span></div>
+      <div class="toolbar"><b>${esc(BT.PLANS[opts.exitPlan])}${opts.exitPlan !== "tp1" ? ` · ${esc(BT.METHODS[opts.trailMethod])}` : ""}${opts.twoCandle ? ` + ${opts.twoN}-candle rule` : ""}</b><span class="small muted">${ran ? `${ran.coins.length} coins · ${period} · ${presets().map((p) => p.entry).join(", ")}` : ""}</span></div>
       <div class="stats">
         <div class="stat"><div class="lbl">Return</div><div class="val ${cls(s.returnPct)}">${fmtPct(s.returnPct)}</div><div class="sub">$${s.start.toFixed(0)} → $${s.end.toFixed(2)}</div></div>
         <div class="stat"><div class="lbl">Max drawdown</div><div class="val neg">${s.maxDDPct.toFixed(2)}%</div><div class="sub">$${s.maxDDusd.toFixed(2)} on closed trades</div></div>
@@ -212,14 +215,15 @@
         <div class="stat"><div class="lbl">Orders</div><div class="val">${s.orders}</div><div class="sub">${s.cancelled} never filled · ${s.skipped} skipped by risk rules</div></div>
       </div>
       ${curveSvg(r.curve, s.start)}
+      ${s.unclear ? `<p class="note">${s.unclear} of the ${s.trades} trades hit the stop on a candle that also filled the order or reached TP1. One candle can't show which came first, so these are counted as losses (the cautious choice).</p>` : ""}
       ${s.trades < 50 ? `<p class="note">⚠ Only ${s.trades} trades: too few to trust the win rate or profit factor yet. More coins, timeframes or a longer period will help.</p>` : ""}
     </div>`;
     // exit plan comparison
     const best = state.compare.reduce((b, c) => (c.s.returnPct > b.s.returnPct ? c : b), state.compare[0]);
-    html += `<div class="panel"><div class="group-title">Exit plans compared (same trades, same risk rules)</div>
-      <table><thead><tr><th>Exit plan</th><th class="num">Return</th><th class="num">Max DD</th><th class="num">Trades</th><th class="num">Win rate</th><th class="num">Profit factor</th><th class="num">Avg R</th></tr></thead><tbody>
-      ${state.compare.map((c) => `<tr class="pick ${c.key === opts.exitPlan + (opts.twoCandle ? "|2" : "") ? "sel" : ""} ${c === best ? "best" : ""}" data-plan="${c.plan}" data-two="${c.two}">
-        <td>${esc(BT.PLANS[c.plan])}${c.two ? ` + ${opts.twoN}-candle rule` : ""}</td><td class="num ${cls(c.s.returnPct)}">${fmtPct(c.s.returnPct)}</td><td class="num">${c.s.maxDDPct.toFixed(2)}%</td>
+    html += `<div class="panel"><div class="group-title">Exit plans compared (same trades, same risk rules${opts.twoCandle ? `, ${opts.twoN}-candle rule on` : ""})</div>
+      <table><thead><tr><th>Exit plan</th><th>Trailing stop</th><th class="num">Return</th><th class="num">Max DD</th><th class="num">Trades</th><th class="num">Win rate</th><th class="num">Profit factor</th><th class="num">Avg R</th></tr></thead><tbody>
+      ${state.compare.map((c) => `<tr class="pick ${c.key === BT.variantKey(opts.exitPlan, opts.trailMethod, opts.twoCandle) ? "sel" : ""} ${c === best ? "best" : ""}" data-plan="${c.plan}" data-method="${c.method}">
+        <td>${esc(BT.PLANS[c.plan])}</td><td>${c.plan === "tp1" ? "—" : esc(BT.METHODS[c.method])}</td><td class="num ${cls(c.s.returnPct)}">${fmtPct(c.s.returnPct)}</td><td class="num">${c.s.maxDDPct.toFixed(2)}%</td>
         <td class="num">${c.s.trades}</td><td class="num">${(c.s.winRate * 100).toFixed(0)}%</td><td class="num">${c.s.profitFactor === Infinity ? "∞" : c.s.profitFactor.toFixed(2)}</td><td class="num">${fmtR(c.s.avgR)}</td></tr>`).join("")}
       </tbody></table><p class="note">Click a row to use that plan. Gold = best return.</p></div>`;
     // breakdowns
@@ -249,7 +253,7 @@
       Fills, stops and targets are worked out from candle highs and lows on the entry timeframe. Drawdown is measured on closed trades.</p>`;
     $("results").innerHTML = html;
     $("results").querySelectorAll("tr[data-plan]").forEach((tr) => tr.addEventListener("click", () => {
-      opts.exitPlan = tr.dataset.plan; opts.twoCandle = tr.dataset.two === "true"; $("exitPlan").value = opts.exitPlan; $("twoCandle").checked = opts.twoCandle; persist(); recompute();
+      opts.exitPlan = tr.dataset.plan; if (tr.dataset.plan !== "tp1") opts.trailMethod = tr.dataset.method; $("exitPlan").value = opts.exitPlan; $("trailMethod").value = opts.trailMethod; persist(); recompute();
     }));
     $("results").querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => { state.filter = b.dataset.filter; render(); }));
     $("exportMarks").addEventListener("click", exportMarks);

@@ -22,7 +22,7 @@
     csLen: 10, closeFrac: 0.30, maxZone: 4, fibMax: 0.70, againstN: 2,
     makerPct: 0.018, takerPct: 0.05, slipPct: 0.20,
     // management
-    exitPlan: "trail",        // "trail" | "beTrail" | "tp1"
+    exitPlan: "trail", trailMethod: "swing", // see PLANS / METHODS
     twoCandle: false, twoN: 2,
     // risk rules (owner, 12 Dec)
     balance: 3428, riskPct: 1.3,
@@ -31,10 +31,23 @@
     streakN: 3, reduceTo: 0.5, winsBack: 2, beResets: true, // losing streak → reduced risk until N wins
     tz: "Australia/Melbourne",
   };
-  // Two trailing methods (owner, 12 Dec): "swing" = 2-candle pivot once price closes past it (v1, owner found it better
-  // on BTC/ADA in TradingView); "confirmed" = his written rule (LH + bear candle + a candle moving on). Backtest both.
-  const PLANS = { trail: "50% at TP1 + trail swings", trailC: "50% at TP1 + trail confirmed LH/HL", beTrail: "50% at TP1 + stop to entry + trail swings",
-    beTrailC: "50% at TP1 + stop to entry + trail confirmed", tp1: "100% at TP1" };
+  // Exit plans (owner, 12 Dec). Every plan except 100% at TP1 trails the rest with the chosen method.
+  const PLANS = {
+    trail: "50% at TP1 + trail",
+    beTrail: "50% at TP1 + stop to entry + trail",
+    s2R: "50% at TP1 + 25% at 2R + trail",
+    s3R: "50% at TP1 + 25% at 3R + trail",
+    noTP: "No TP: stop to entry at 1R + trail",
+    tp1: "100% at TP1",
+  };
+  const PLAN_CFG = {
+    trail: { tp1: 0.5 }, beTrail: { tp1: 0.5, be: true }, s2R: { tp1: 0.5, extraR: 2, extraShare: 0.25 },
+    s3R: { tp1: 0.5, extraR: 3, extraShare: 0.25 }, noTP: { tp1: 0, be: true }, tp1: { tp1: 1 },
+  };
+  // Trailing methods: "swing" = 2-candle pivot once price closes past it (v1, owner found it better on BTC/ADA);
+  // "confirmed" = his written rule (LH + bear candle + a candle moving on, ADA 2H).
+  const METHODS = { swing: "Swing pivot (v1)", confirmed: "Confirmed lower high / higher low" };
+  const variantKey = (plan, method, two) => `${plan}|${plan === "tp1" ? "swing" : method}|${two ? 1 : 0}`;
   const WARM = 300;           // candles of history handed to the scanner at each check
   const WIN_R = 0.25, LOSS_R = -0.5; // outcome: win above +0.25R, loss below −0.5R, otherwise breakeven
 
@@ -155,10 +168,10 @@
         sig.fill = { t: X[fillI].t, price: real(fillP) };
         sig.tp1 = real(tp1Price(fillP, ord.stop, mk, tk, sgn));             // TP1 from the actual fill
         sig.stop = real(ord.stop);
-        for (const plan of Object.keys(PLANS)) for (const two of [false, true]) {
-          const v = manage(X, fillI, fillP, ord.stop, tick, plan, two ? o.twoN : 0, mk, tk, sgn, tfMs);
+        for (const plan of Object.keys(PLANS)) for (const method of plan === "tp1" ? ["swing"] : Object.keys(METHODS)) for (const two of [false, true]) {
+          const v = manage(X, fillI, fillP, ord.stop, tick, plan, method, two ? o.twoN : 0, mk, tk, sgn, tfMs);
           v.realizations.forEach((z) => { z.price = real(z.price); });
-          sig.variants[plan + (two ? "|2" : "")] = v;
+          sig.variants[variantKey(plan, method, two)] = v;
           lastI = Math.max(lastI, v.exitI);
         }
       }
@@ -174,35 +187,44 @@
   }
 
   // Manage a filled trade candle by candle (mirrored space, long logic). Conservative on candles that touch both
-  // the stop and the target: the stop is assumed first.
-  function manage(X, fillI, E, stop0, tick, plan, twoN, mk, tk, sgn, tfMs) {
-    const risk = lossUnit(E, stop0, mk, tk, sgn), tp = tp1Price(E, stop0, mk, tk, sgn);
+  // the stop and a target (or the stop on the fill candle): the stop is assumed first, and the trade is flagged "unclear".
+  // plan: see PLANS. method: "swing" (v1 2-candle pivot) | "confirmed" (owner's LH/HL + candle moving on).
+  function manage(X, fillI, E, stop0, tick, plan, method, twoN, mk, tk, sgn, tfMs) {
+    const P = PLAN_CFG[plan];
+    const risk = lossUnit(E, stop0, mk, tk, sgn), tp = tp1Price(E, stop0, mk, tk, sgn), dist = E - stop0;
+    const extraAt = P.extraR ? E + P.extraR * dist : Infinity;
     const R = (share, X1, fee) => share * pnlUnit(E, X1, fee, mk, sgn) / risk;
     const real = [], n = X.length;
-    let left = 1, stop = stop0, tp1Done = false, k = fillI, why = "";
+    let left = 1, stop = stop0, first = false, extraDone = false, k = fillI, why = "", unclear = false;
     for (; k < n; k++) {
       const b = X[k], tEnd = b.t + tfMs;
-      if (b.l <= stop) { const px = k === fillI ? stop : Math.min(b.o, stop); real.push({ t: tEnd, R: R(left, px, tk), price: px, kind: tp1Done ? "Runner stopped" : "Stopped" }); left = 0; why = tp1Done ? "Runner stopped" : "Stopped out"; break; }
-      if (!tp1Done && b.h >= tp) {
-        if (plan === "tp1") { real.push({ t: tEnd, R: R(1, tp, mk), price: tp, kind: "TP1 (100%)" }); left = 0; why = "TP1 (100%)"; break; }
-        real.push({ t: tEnd, R: R(0.5, tp, mk), price: tp, kind: "TP1", tp1: true }); left = 0.5; tp1Done = true;
-        if (plan.startsWith("beTrail")) stop = Math.max(stop, E);
+      if (b.l <= stop) {
+        if (k === fillI || (!first && b.h >= tp)) unclear = true;
+        const px = k === fillI ? stop : Math.min(b.o, stop);
+        why = first ? "Runner stopped" : "Stopped out";
+        real.push({ t: tEnd, R: R(left, px, tk), price: px, kind: first ? "Runner stopped" : "Stopped" }); left = 0; break;
       }
-      // Trail (owner, 12 Dec, ADA 2H): move the stop behind a new higher low (lower high on a short) only once
-      // it is confirmed: price pulled back to a new low (a candle below the one before it), a candle in the trade's
-      // direction printed after it, and a later candle moved on past that candle. Checked at each close.
-      if (tp1Done && plan.endsWith("C")) stop = Math.max(stop, trailLevel(X, k, fillI, tick));
-      // v1 swing trail: a 2-candle swing low formed after the fill, once price has closed above it
-      else if (tp1Done && k - 2 >= fillI && k - 4 >= 0) {
-        const q = k - 2, l = X[q].l;
-        const pivot = l < X[q - 1].l && l < X[q - 2].l && l <= X[q + 1].l && l <= X[q + 2].l;
-        if (pivot && l - tick > stop && b.c > l) stop = l - tick;
+      if (!first && b.h >= tp) {
+        first = true;
+        if (P.tp1 === 1) { real.push({ t: tEnd, R: R(1, tp, mk), price: tp, kind: "TP1 (100%)", tp1: true }); left = 0; why = "TP1 (100%)"; break; }
+        if (P.tp1 > 0) { real.push({ t: tEnd, R: R(P.tp1, tp, mk), price: tp, kind: "TP1", tp1: true }); left -= P.tp1; }
+        else real.push({ t: tEnd, R: 0, price: tp, kind: "1R reached: stop to entry", tp1: true });
+        if (P.be) stop = Math.max(stop, E);
       }
-      if (twoN && !tp1Done && k - fillI >= twoN) { real.push({ t: tEnd, R: R(left, b.c, tk), price: b.c, kind: "2-candle rule" }); left = 0; why = "2-candle rule"; break; }
+      if (first && !extraDone && b.h >= extraAt) { extraDone = true; real.push({ t: tEnd, R: R(P.extraShare, extraAt, mk), price: extraAt, kind: `${P.extraR}R scale-out` }); left -= P.extraShare; }
+      if (first) {
+        if (method === "confirmed") stop = Math.max(stop, trailLevel(X, k, fillI, tick));
+        else if (k - 2 >= fillI && k - 4 >= 0) { // v1 swing trail: a 2-candle swing low formed after the fill, once price has closed above it
+          const q = k - 2, l = X[q].l;
+          const pivot = l < X[q - 1].l && l < X[q - 2].l && l <= X[q + 1].l && l <= X[q + 2].l;
+          if (pivot && l - tick > stop && b.c > l) stop = l - tick;
+        }
+      }
+      if (twoN && !first && k - fillI >= twoN) { real.push({ t: tEnd, R: R(left, b.c, tk), price: b.c, kind: "2-candle rule" }); left = 0; why = "2-candle rule"; break; }
     }
-    if (left > 0) { const b = X[n - 1]; real.push({ t: b.t + tfMs, R: R(left, b.c, tk), price: b.c, kind: "Still open at the end" }); why = "Still open at the end"; k = n - 1; }
+    if (left > 1e-9) { const b = X[n - 1]; real.push({ t: b.t + tfMs, R: R(left, b.c, tk), price: b.c, kind: "Still open at the end" }); why = "Still open at the end"; k = n - 1; }
     const total = real.reduce((s, z) => s + z.R, 0);
-    return { realizations: real, R: +total.toFixed(3), exitI: Math.min(k, n - 1), exitT: real[real.length - 1].t, tp1Hit: real.some((z) => z.tp1 || z.kind === "TP1 (100%)"), why, open: why === "Still open at the end" };
+    return { realizations: real, R: +total.toFixed(3), exitI: Math.min(k, n - 1), exitT: real[real.length - 1].t, tp1Hit: first, why, unclear, open: why === "Still open at the end" };
   }
 
   // Most recent confirmed higher low (long view) as of candle k's close, minus a tick; -Infinity if none.
@@ -224,8 +246,8 @@
   function dayKey(t, tz) { const f = dayFmt[tz] || (dayFmt[tz] = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" })); return f.format(new Date(t)); }
   function outcome(R) { return R > WIN_R ? "Win" : R < LOSS_R ? "Loss" : "Breakeven"; }
 
-  function account(signals, o, variantKey) {
-    const key = variantKey || o.exitPlan + (o.twoCandle ? "|2" : "");
+  function account(signals, o, vKey) {
+    const key = vKey || variantKey(o.exitPlan, o.trailMethod, o.twoCandle);
     const filled = signals.filter((s) => s.fill && s.variants[key]);
     const rows = filled.map((s) => ({ s, v: s.variants[key], taken: false }));
     const ev = [];
@@ -294,12 +316,12 @@
       winRate: closed.length ? count("Win") / closed.length : 0,
       start: o.balance, end: eq, returnPct: (eq / o.balance - 1) * 100, maxDDPct: maxDD * 100, maxDDusd,
       profitFactor: gl > 0 ? gp / gl : gp > 0 ? Infinity : 0, avgR: taken.length ? taken.reduce((s, r) => s + r.v.R, 0) / taken.length : 0,
-      worstLosingRun: worstRun, skipped: rows.length - taken.length, ...log,
+      worstLosingRun: worstRun, unclear: taken.filter((r) => r.v.unclear).length, skipped: rows.length - taken.length, ...log,
       skipReasons: rows.filter((r) => !r.taken).reduce((m, r) => (m[r.skip] = (m[r.skip] || 0) + 1, m), {}),
     };
     return { stats, rows, curve, byTf: group((r) => r.s.tf), byDir: group((r) => r.s.dir), byMonth: group((r) => dayKey(r.s.fill.t, o.tz).slice(0, 7)) };
   }
 
-  const API = { DEFAULTS, PLANS, coinSignals, account, manage, trailLevel, tp1Price, pnlUnit, lossUnit, dayKey, outcome, rollingMedian, lastClosedBy };
+  const API = { DEFAULTS, PLANS, METHODS, PLAN_CFG, variantKey, coinSignals, account, manage, trailLevel, tp1Price, pnlUnit, lossUnit, dayKey, outcome, rollingMedian, lastClosedBy };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.TaurianBT = API;
 })(typeof self !== "undefined" ? self : this);
