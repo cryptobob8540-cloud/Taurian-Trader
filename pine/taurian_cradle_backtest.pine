@@ -1,8 +1,8 @@
 //@version=5
-// Taurian Trader — Cradle strategy backtest (v1.1, 12 Dec 2026: confirmed-swing trailing stop)
+// Taurian Trader — Cradle strategy backtest (v1.2, 12 Dec 2026: choice of trailing method)
 // Built from the owner's rules (project notes: GP_Trading_Rulebook, GP_Entry_Calibration, GP_Build_Status).
 // One symbol / one timeframe at a time. Put it on a Bybit perp chart (e.g. BYBIT:EDGEUSDT.P, 1D) and open the Strategy Tester.
-strategy("Taurian Cradle Backtest v1.1", shorttitle="Taurian BT", overlay=true,
+strategy("Taurian Cradle Backtest v1.2", shorttitle="Taurian BT", overlay=true,
      initial_capital=3428, default_qty_type=strategy.fixed,
      commission_type=strategy.commission.percent, commission_value=0.05,   // TradingView charts one fee on every fill: 0.05% (taker) = slightly conservative
      pyramiding=0, max_bars_back=1000)
@@ -33,6 +33,7 @@ slipPct  = input.float(0.20,  "Stop-limit slippage % (trigger → limit)", group
 g4 = "Management (backtest these)"
 mgmt     = input.string("50% at TP1 + trail swings", "Exit plan",
      options=["50% at TP1 + trail swings", "50% at TP1 + stop to entry + trail", "100% at TP1"], group=g4)
+trailMode= input.string("Swing pivot (v1)", "Trailing method", options=["Swing pivot (v1)", "Confirmed lower high (v1.1)"], group=g4)
 twoCandle= input.bool(false, "2-candle rule: close if TP1 not hit in time", group=g4)
 twoN     = input.int(2,      "…number of candles after the fill candle", group=g4)
 
@@ -238,10 +239,15 @@ if strategy.position_size != 0 and not na(fullQty)
     tp1Done := math.abs(strategy.position_size) < fullQty * 0.75
     if tp1Done and mgmt == "50% at TP1 + stop to entry + trail"
         runStop := strategy.position_size < 0 ? math.min(runStop, strategy.position_avg_price) : math.max(runStop, strategy.position_avg_price)
-    // Trail (owner, 12 Dec, ADA 2H): stop goes behind a new lower high only once it's confirmed —
+    // v1 swing pivot: 2 candles each side, price has closed past it
+    if trailMode == "Swing pivot (v1)" and tp1Done and strategy.position_size < 0 and not na(ph) and ph < runStop and close < ph
+        runStop := ph + tick
+    if trailMode == "Swing pivot (v1)" and tp1Done and strategy.position_size > 0 and not na(pl) and pl > runStop and close > pl
+        runStop := pl - tick
+    // v1.1 confirmed trail (owner, 12 Dec, ADA 2H): stop goes behind a new lower high only once it's confirmed —
     // price rallied to a new high (above the candle before it), a bear candle printed after it,
     // and a later candle moved on below that bear candle. (Mirror for longs.)
-    if tp1Done and strategy.position_size < 0
+    if trailMode != "Swing pivot (v1)" and tp1Done and strategy.position_size < 0
         float maxAfter = high
         float bearMaxLow = na
         for i = 1 to 40
@@ -253,7 +259,7 @@ if strategy.position_size != 0 and not na(fullQty)
                 runStop := math.min(runStop, high[i] + tick)
                 break
             maxAfter := math.max(maxAfter, high[i])
-    if tp1Done and strategy.position_size > 0
+    if trailMode != "Swing pivot (v1)" and tp1Done and strategy.position_size > 0
         float minAfter = low
         float bullMinHigh = na
         for i = 1 to 40

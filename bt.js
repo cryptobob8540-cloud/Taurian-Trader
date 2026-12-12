@@ -31,7 +31,10 @@
     streakN: 3, reduceTo: 0.5, winsBack: 2, beResets: true, // losing streak → reduced risk until N wins
     tz: "Australia/Melbourne",
   };
-  const PLANS = { trail: "50% at TP1 + trail swings", beTrail: "50% at TP1 + stop to entry + trail", tp1: "100% at TP1" };
+  // Two trailing methods (owner, 12 Dec): "swing" = 2-candle pivot once price closes past it (v1, owner found it better
+  // on BTC/ADA in TradingView); "confirmed" = his written rule (LH + bear candle + a candle moving on). Backtest both.
+  const PLANS = { trail: "50% at TP1 + trail swings", trailC: "50% at TP1 + trail confirmed LH/HL", beTrail: "50% at TP1 + stop to entry + trail swings",
+    beTrailC: "50% at TP1 + stop to entry + trail confirmed", tp1: "100% at TP1" };
   const WARM = 300;           // candles of history handed to the scanner at each check
   const WIN_R = 0.25, LOSS_R = -0.5; // outcome: win above +0.25R, loss below −0.5R, otherwise breakeven
 
@@ -183,12 +186,18 @@
       if (!tp1Done && b.h >= tp) {
         if (plan === "tp1") { real.push({ t: tEnd, R: R(1, tp, mk), price: tp, kind: "TP1 (100%)" }); left = 0; why = "TP1 (100%)"; break; }
         real.push({ t: tEnd, R: R(0.5, tp, mk), price: tp, kind: "TP1", tp1: true }); left = 0.5; tp1Done = true;
-        if (plan === "beTrail") stop = Math.max(stop, E);
+        if (plan.startsWith("beTrail")) stop = Math.max(stop, E);
       }
       // Trail (owner, 12 Dec, ADA 2H): move the stop behind a new higher low (lower high on a short) only once
       // it is confirmed: price pulled back to a new low (a candle below the one before it), a candle in the trade's
       // direction printed after it, and a later candle moved on past that candle. Checked at each close.
-      if (tp1Done) stop = Math.max(stop, trailLevel(X, k, fillI, tick));
+      if (tp1Done && plan.endsWith("C")) stop = Math.max(stop, trailLevel(X, k, fillI, tick));
+      // v1 swing trail: a 2-candle swing low formed after the fill, once price has closed above it
+      else if (tp1Done && k - 2 >= fillI && k - 4 >= 0) {
+        const q = k - 2, l = X[q].l;
+        const pivot = l < X[q - 1].l && l < X[q - 2].l && l <= X[q + 1].l && l <= X[q + 2].l;
+        if (pivot && l - tick > stop && b.c > l) stop = l - tick;
+      }
       if (twoN && !tp1Done && k - fillI >= twoN) { real.push({ t: tEnd, R: R(left, b.c, tk), price: b.c, kind: "2-candle rule" }); left = 0; why = "2-candle rule"; break; }
     }
     if (left > 0) { const b = X[n - 1]; real.push({ t: b.t + tfMs, R: R(left, b.c, tk), price: b.c, kind: "Still open at the end" }); why = "Still open at the end"; k = n - 1; }
