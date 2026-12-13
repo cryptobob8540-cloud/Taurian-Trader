@@ -20,6 +20,8 @@
     awayTypical: 0.75,       // cycle: close this far beyond the zone counts as "moved away"
     overshootTypical: 1.0,   // a return that closes this far past the far EMA counts as an overshoot
     shockRangeTypical: 4,    // candle range >= N typical with a big wick = shock candle
+    freakRangeTypical: 4,    // candle range >= N typical, any shape, against the trend or given straight back = freak candle
+    settledSwings: 2,        // spikes before the trend are ignored only after this many more clean swings
     roundTolTypical: 1,      // round number must be within N typical candles of the pullback
     marketAsOneShare: 0.6,   // >= 60% of alerts in one direction ...
     marketAsOneMin: 10,      // ... and at least 10 of them
@@ -408,11 +410,22 @@
     // before, e.g. a pump that topped out and started the downtrend, doesn't count.
     const chainLows = (sw || []).filter((s) => s.type === "L");
     let c0 = chainLows.length - 1; while (c0 > 0 && chainLows[c0 - 1].p < chainLows[c0].p) c0--;
-    const trendFrom = chainLows.length ? Math.max(h0, chainLows[c0].i + 1) : h0;
-    let shock = null, spikes = 0;
+    // v0.6.2 (owner, 13 Dec, HEI 8H): only forgive what came before once the trend has settled — at least
+    // CFG.settledSwings more higher lows (lower highs on a short) after the chain's start. Otherwise look back 120.
+    const settled = chainLows.length && chainLows.length - 1 - c0 >= CFG.settledSwings;
+    const trendFrom = settled ? Math.max(h0, chainLows[c0].i + 1) : h0;
+    let shock = null, freak = null, spikes = 0;
     for (let i = trendFrom; i <= n; i++) {
       const b = closedL[i];
-      const r = b.h - b.l; if (!(r > 0) || atExtreme(i)) continue;
+      const r = b.h - b.l; if (!(r > 0)) continue;
+      // Freak candle (any shape, HEI 8H / LUNA2 2H): huge and against the trend, or huge with the trend but given
+      // straight back (a close back past its open within 2 candles). A big flush with the trend that holds is fine.
+      if (r >= CFG.freakRangeTypical * typH && Math.abs(b.c - b.o) >= 0.5 * r) { // big body (wicky ones: shock rules below)
+        const against = b.c < b.o;
+        let givenBack = false; for (let k = i + 1; k <= Math.min(n, i + 2); k++) if (closedL[k].c <= b.o) givenBack = true;
+        if ((against || givenBack) && !(i >= birthFrom && i <= birthTo)) { freak = freak || b; continue; }
+      }
+      if (atExtreme(i)) continue;
       const wick = (r - Math.abs(b.c - b.o)) / r;
       if (r >= CFG.shockRangeTypical * typH && wick >= 0.5) { if (i >= birthFrom && i <= birthTo) spikes++; else shock = shock || b; }
       else if (r >= CFG.spikeRangeTypical * typH && wick >= CFG.spikeWickShare) spikes++;
@@ -449,7 +462,8 @@
     const persistNote = `trend ${age} candles old, ${pct(side60)} of closes on the trend side, 20 EMA steady ${pct(slope30)}`;
 
     let grade;
-    if (shock) { grade = "Reject"; notes.push(`Erratic: shock candle (range ${((shock.h - shock.l) / typH).toFixed(1)}× normal, mostly wick) within this trend (last ${n - trendFrom + 1} candles)`); }
+    if (freak) { grade = "Reject"; notes.push(`Erratic: freak candle (range ${((freak.h - freak.l) / typH).toFixed(1)}× normal, ${freak.c < freak.o ? "against the trend" : "given straight back"}) in the last ${n - trendFrom + 1} candles`); }
+    else if (shock) { grade = "Reject"; notes.push(`Erratic: shock candle (range ${((shock.h - shock.l) / typH).toFixed(1)}× normal, mostly wick) within this trend (last ${n - trendFrom + 1} candles)`); }
     else if (spikes > CFG.maxSpikes) { grade = "Reject"; notes.push(`Erratic: ${spikes} big wicky spikes within this trend (last ${n - trendFrom + 1} candles)`); }
     else if (messy) { grade = "Reject"; notes.push(`Messy: ${messyWhy}`); }
     else if (!established && !strongYoung) { grade = "Reject"; notes.push(`No clear, sustained direction: ${persistNote}`); }

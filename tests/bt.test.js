@@ -144,5 +144,21 @@ const base = { ...BT.DEFAULTS, balance: 10000, riskPct: 1 };
   ok("ZKC: scanner A-grade despite the earlier pump; order = his trade (trigger 0.01834, stop 0.01899)", o && o.grade === "A-grade" && near(o.trigger, 0.01834, 1e-9) && o.stop === 0.01899, o ? `${o.grade} ${o.trigger} ${o.stop}` : "no order");
   ok("ZKC: TP1 hit, runner stopped at 0.01899 → breakeven, like his real trade", v && v.tp1Hit && Math.abs(v.R) < 0.05, v ? `R ${v.R}` : "");
 }
+// ---- HEI 8H (owner, 13 Dec): a pump-and-dump INSIDE the trend must reject (big bodies, not wicks) ----
+{
+  const IV = { "720": 432e5, D: 864e5 };
+  const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ZKCUSDT_12H_2026-12-12-08-00.json")));
+  const rows = JSON.parse(JSON.stringify(d.bybitRows["720"]));
+  // 2 Dec 00:00 UTC → big green pump candle; next candle dumps it all back (both mostly body)
+  const k = rows.findIndex((r) => +r[0] === Date.UTC(2026, 11, 2));
+  rows[k] = [rows[k][0], "0.0211", "0.0262", "0.0210", "0.0258", "1", "1"];
+  rows[k - 1] = [rows[k - 1][0], "0.0258", "0.0259", "0.0205", "0.0210", "1", "1"];
+  const native = { "720": G.parseBybit(rows, IV["720"], d.now), D: G.parseBybit(d.bybitRows.D, IV.D, d.now) };
+  const p = G.PRESETS.find((x) => x.entry === "12H"), E = G.barsFor("12H", native, d.now).filter((b) => b.closed);
+  const i = E.findIndex((b) => b.t === Date.UTC(2026, 11, 8, 12));
+  const B = G.barsFor("Daily", native, d.now).filter((b) => b.closed && b.t + 864e5 <= E[i].t + 432e5);
+  const r = G.evaluateBars(d.symbol, p, { entry: E.slice(Math.max(0, i - 299), i + 1), backup: B.slice(-300), context: B.slice(-300) });
+  ok("pump-and-dump inside the trend (HEI-style) → Reject: freak candle", r.grade === "Reject" && /freak/.test((r.qualityNotes || []).join(" ")), `${r.grade} ${r.reason || ""}: ${(r.qualityNotes || []).join("; ")}`);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
