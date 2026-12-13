@@ -65,15 +65,31 @@ const bar = (t, o, h, l, c) => ({ t, o, h, l, c, closed: true });
   ok("a pump candle in the last 30 blocks entry candles; none blocked without it", key && F2[key] > 0 && !Object.keys(F1).some((k) => k.startsWith("Abnormal")), JSON.stringify(F2[key]));
 }
 
-// ---- Rule A2 by candle colour (owner, 13 Dec) — shorts: ID (green, 29%) pass, ZKC (red, 40%) pass, ZKC 26 Nov (green, 50%) fail ----
+// ---- Rule A2 by candle colour (owner, 13 Dec) — his labelled ZKC 12H candles + ID Daily ----
 {
-  const A2 = (o, h, l, c) => { // short: run the candle through the mirrored long check the way tfSignals does
-    const X = { o: -o, h: -l, l: -h, c: -c }, r = X.h - X.l, tradeWay = X.c > X.o;
+  const A2 = (o, h, l, c, short) => { // run the candle through the mirrored long check the way tfSignals does
+    const X = short ? { o: -o, h: -l, l: -h, c: -c } : { o, h, l, c }, r = X.h - X.l, tradeWay = X.c > X.o;
     return X.h - X.c <= (tradeWay ? Math.max(BT.DEFAULTS.closeFrac, BT.DEFAULTS.closeFracWon) : BT.DEFAULTS.closeFrac) * r;
   };
-  ok("A2: ID Daily example (green, closes 29% up) passes", A2(0.03043, 0.03185, 0.03022, 0.03069));
-  ok("A2: ZKC 12H 8 Dec (red, closes 40% up) passes — owner: 'cradle candle Pass!'", A2(0.01883, 0.01895, 0.01835, 0.01859));
-  ok("A2: ZKC 12H 26 Nov (green, closes 50% up) fails — 'not bearish enough'", !A2(0.02199, 0.02273, 0.02185, 0.02229));
+  const cases = [ // [label, o, h, l, c, short?, owner's verdict]
+    ["ID Daily (green, 29% up)", 0.03043, 0.03185, 0.03022, 0.03069, true, true],
+    ["ZKC 8 Dec 23:00 his trade (red, 40%)", 0.01883, 0.01895, 0.01835, 0.01859, true, true],
+    ["ZKC 19 Nov 23:00 bearish pass (red, 34%)", 0.02681, 0.02727, 0.02584, 0.02633, true, true],
+    ["ZKC 20 Nov 11:00 bearish pass if small (red, 1%)", 0.02633, 0.02852, 0.02463, 0.02466, true, true],
+    ["ZKC 20 Nov 23:00 bullish fail (red, 44%)", 0.02466, 0.02491, 0.02329, 0.024, false, false],
+    ["ZKC 21 Nov 11:00 bullish pass (red hammer, 33% from top)", 0.024, 0.02412, 0.02235, 0.02354, false, true],
+    ["ZKC 21 Nov 23:00 bearish pass (doji, 21%)", 0.02354, 0.0244, 0.02321, 0.02346, true, true],
+    ["ZKC 22 Nov 11:00 bearish pass (red, 18%)", 0.02346, 0.02399, 0.02298, 0.02316, true, true],
+    ["ZKC 22 Nov 23:00 bearish pass (red, 33%)", 0.02316, 0.02339, 0.02263, 0.02288, true, true],
+    ["ZKC 23 Nov 11:00 'close to bullish' (red, 40%)", 0.02288, 0.02307, 0.02214, 0.02251, true, true],
+    ["ZKC 23 Nov 23:00 bearish pass (green, 28%)", 0.02251, 0.02364, 0.02227, 0.02266, true, true],
+    ["ZKC 24 Nov 11:00 bearish pass (green, 24%)", 0.02266, 0.02368, 0.02253, 0.02281, true, true],
+    ["ZKC 24 Nov 23:00 bearish fail (red, 47%)", 0.02281, 0.02281, 0.0215, 0.02211, true, false],
+    ["ZKC 24 Nov 23:00 bullish fail", 0.02281, 0.02281, 0.0215, 0.02211, false, false],
+    ["ZKC 26 Nov 11:00 bearish pass (red, 16%)", 0.02213, 0.02251, 0.02189, 0.02199, true, true],
+    ["ZKC 26 Nov 23:00 bearish fail (green, 50%)", 0.02199, 0.02273, 0.02185, 0.02229, true, false],
+  ];
+  for (const [label, o, h, l, c, short, want] of cases) ok(`A2: ${label} → ${want ? "pass" : "fail"}`, A2(o, h, l, c, short) === want);
 }
 
 // ---- Account: risk rules ----

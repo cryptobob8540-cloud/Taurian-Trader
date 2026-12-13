@@ -72,7 +72,7 @@
     <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
     <span>TAURIAN <span class="accent">TRADER</span></span>
     <span class="tag">BACKTEST</span>
-    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.6.3</span>
+    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.6.4</span>
   </h1>
   <button id="runBtn" class="primary">Run backtest</button>
   <button id="stopBtn" hidden>Stop</button>
@@ -91,8 +91,8 @@
       <div class="field"><label for="dirMode">Directions</label><select id="dirMode"><option>Both</option><option>Long only</option><option>Short only</option></select></div>
 
       <div class="group-title">Entry candle and order</div>
-      <div class="field"><label for="closeFracWon">Candle closed the trade's way: close in the trade-side …<span class="hint">Red candle for a short (0.5 = half)</span></label><input type="number" id="closeFracWon" step="0.05" min="0.05" max="1"></div>
-      <div class="field"><label for="closeFrac">Candle closed against the trade: close in the trade-side …<span class="hint">Green candle for a short (0.3 = your ID example)</span></label><input type="number" id="closeFrac" step="0.05" min="0.05" max="1"></div>
+      <div class="field"><label for="closeFracWon">Candle closed the trade's way: close in the trade-side …<span class="hint">Red candle for a short (0.43 = 43%)</span></label><input type="number" id="closeFracWon" step="0.05" min="0.05" max="1"></div>
+      <div class="field"><label for="closeFrac">Candle closed against the trade: close in the trade-side …<span class="hint">Green candle for a short (0.35 = 35%)</span></label><input type="number" id="closeFrac" step="0.05" min="0.05" max="1"></div>
       <div class="field"><label for="spikeMult">Skip after an abnormal candle ≥ … × normal<span class="hint">Any candle in the last 30, any shape (0 = off)</span></label><input type="number" id="spikeMult" step="0.5" min="0"></div>
       <div class="field"><label for="maxZone">Max candles in the zone</label><input type="number" id="maxZone" step="1" min="1" max="20"></div>
       <div class="field"><label for="fibMax">TP1 must be within fib<span class="hint">Rule B (0 = pullback extreme)</span></label><input type="number" id="fibMax" step="0.05" min="0.1" max="2"></div>

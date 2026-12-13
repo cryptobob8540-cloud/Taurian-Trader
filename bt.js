@@ -19,10 +19,10 @@
     grades: "A-grade",        // "A-grade" | "Both" (A-grade + Be aware)
     dirMode: "Both",          // "Both" | "Long only" | "Short only"
     // entry candle and order (Rules A, A2, B, D)
-    csLen: 10, closeFrac: 0.30, closeFracWon: 0.50, maxZone: 4, fibMax: 0.70, againstN: 2,
+    csLen: 10, closeFrac: 0.35, closeFracWon: 0.43, maxZone: 4, fibMax: 0.70, againstN: 2,
     // Rule A2 (owner, 13 Dec, ZKC 12H / ID Daily): a candle that closed the trade's way (red for a short) passes
-    // if it closes in the trade-side half; one that closed the other way (green for a short) must be no more
-    // bullish than his ID example — close in the trade-side 30%.
+    // if it closes in the trade-side 43%; one that closed the other way (green for a short) passes if it closes in
+    // the trade-side 35%. Tuned on 13 labelled ZKC 12H candles (13 Dec): pass 40% / fail 47%; pass 33% / fail 50%.
     spikeMult: 5, spikeLook: 30, // skip if a candle in the last 30 is ≥ 5× the normal size, any shape (owner, LUNA2 2H, 12 Dec)
     makerPct: 0.018, takerPct: 0.05, slipPct: 0.20,
     // management
