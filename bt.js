@@ -19,7 +19,10 @@
     grades: "A-grade",        // "A-grade" | "Both" (A-grade + Be aware)
     dirMode: "Both",          // "Both" | "Long only" | "Short only"
     // entry candle and order (Rules A, A2, B, D)
-    csLen: 10, closeFrac: 0.30, maxZone: 4, fibMax: 0.70, againstN: 2,
+    csLen: 10, closeFrac: 0.30, closeFracWon: 0.50, maxZone: 4, fibMax: 0.70, againstN: 2,
+    // Rule A2 (owner, 13 Dec, ZKC 12H / ID Daily): a candle that closed the trade's way (red for a short) passes
+    // if it closes in the trade-side half; one that closed the other way (green for a short) must be no more
+    // bullish than his ID example — close in the trade-side 30%.
     spikeMult: 5, spikeLook: 30, // skip if a candle in the last 30 is ≥ 5× the normal size, any shape (owner, LUNA2 2H, 12 Dec)
     makerPct: 0.018, takerPct: 0.05, slipPct: 0.20,
     // management
@@ -126,7 +129,8 @@
       if (L.zone > o.maxZone) return f(`More than ${o.maxZone} candles in the zone`);
       if (o.spikeMult > 0) { let big = 0; for (let q = Math.max(0, i - o.spikeLook + 1); q <= i; q++) big = Math.max(big, rng[q]); if (big >= o.spikeMult * typ[i]) return f(`Abnormal candle (≥ ${o.spikeMult}× normal) in the last ${o.spikeLook}`); }
       if (!(rng[i] < med[i])) return f("Rule A: candle not small (CSμ)");
-      if (b.h - b.c > o.closeFrac * rng[i]) return f(`Rule A2: didn't close in the trade-side ${Math.round(o.closeFrac * 100)}%`);
+      const tradeWay = b.c > b.o, lim2 = tradeWay ? Math.max(o.closeFrac, o.closeFracWon) : o.closeFrac;
+      if (b.h - b.c > lim2 * rng[i]) return f(tradeWay ? `Rule A2: closed the trade's way but not in the trade-side ${Math.round(o.closeFracWon * 100)}%` : `Rule A2: closed against the trade and not in the trade-side ${Math.round(o.closeFrac * 100)}%`);
       const stop = stopFixed ?? L.pb - tick, trig = b.h + tick, lim = trig + slip * Math.abs(trig);
       if (!(stop < trig)) return f("Stop not beyond the entry");
       const tp = tp1Price(lim, stop, mk, tk, sgn);

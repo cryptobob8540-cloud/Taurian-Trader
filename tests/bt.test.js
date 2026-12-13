@@ -65,6 +65,17 @@ const bar = (t, o, h, l, c) => ({ t, o, h, l, c, closed: true });
   ok("a pump candle in the last 30 blocks entry candles; none blocked without it", key && F2[key] > 0 && !Object.keys(F1).some((k) => k.startsWith("Abnormal")), JSON.stringify(F2[key]));
 }
 
+// ---- Rule A2 by candle colour (owner, 13 Dec) — shorts: ID (green, 29%) pass, ZKC (red, 40%) pass, ZKC 26 Nov (green, 50%) fail ----
+{
+  const A2 = (o, h, l, c) => { // short: run the candle through the mirrored long check the way tfSignals does
+    const X = { o: -o, h: -l, l: -h, c: -c }, r = X.h - X.l, tradeWay = X.c > X.o;
+    return X.h - X.c <= (tradeWay ? Math.max(BT.DEFAULTS.closeFrac, BT.DEFAULTS.closeFracWon) : BT.DEFAULTS.closeFrac) * r;
+  };
+  ok("A2: ID Daily example (green, closes 29% up) passes", A2(0.03043, 0.03185, 0.03022, 0.03069));
+  ok("A2: ZKC 12H 8 Dec (red, closes 40% up) passes — owner: 'cradle candle Pass!'", A2(0.01883, 0.01895, 0.01835, 0.01859));
+  ok("A2: ZKC 12H 26 Nov (green, closes 50% up) fails — 'not bearish enough'", !A2(0.02199, 0.02273, 0.02185, 0.02229));
+}
+
 // ---- Account: risk rules ----
 const DAY = 864e5, T0 = Date.UTC(2026, 0, 5, 1); // 12:00 Melbourne
 function sig(sym, tFill, R, opts = {}) {
@@ -139,7 +150,7 @@ const base = { ...BT.DEFAULTS, balance: 10000, riskPct: 1 };
   const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ZKCUSDT_12H_2026-12-12-08-00.json"))), native = {};
   for (const iv in d.bybitRows) native[iv] = G.parseBybit(d.bybitRows[iv], IV[iv], d.now);
   const p = G.PRESETS.find((x) => x.entry === "12H");
-  const s = BT.coinSignals(d.symbol, 1e-5, native, d.now, [p], { ...BT.DEFAULTS, closeFrac: 0.4 }, Date.UTC(2026, 11, 1), Date.UTC(2026, 11, 12));
+  const s = BT.coinSignals(d.symbol, 1e-5, native, d.now, [p], { ...BT.DEFAULTS }, Date.UTC(2026, 11, 1), Date.UTC(2026, 11, 12));
   const o = s[0], v = o?.variants["trail|swing|0"];
   ok("ZKC: scanner A-grade despite the earlier pump; order = his trade (trigger 0.01834, stop 0.01899)", o && o.grade === "A-grade" && near(o.trigger, 0.01834, 1e-9) && o.stop === 0.01899, o ? `${o.grade} ${o.trigger} ${o.stop}` : "no order");
   ok("ZKC: TP1 hit, runner stopped at 0.01899 → breakeven, like his real trade", v && v.tp1Hit && Math.abs(v.R) < 0.05, v ? `R ${v.R}` : "");
@@ -158,7 +169,15 @@ const base = { ...BT.DEFAULTS, balance: 10000, riskPct: 1 };
   const i = E.findIndex((b) => b.t === Date.UTC(2026, 11, 8, 12));
   const B = G.barsFor("Daily", native, d.now).filter((b) => b.closed && b.t + 864e5 <= E[i].t + 432e5);
   const r = G.evaluateBars(d.symbol, p, { entry: E.slice(Math.max(0, i - 299), i + 1), backup: B.slice(-300), context: B.slice(-300) });
-  ok("pump-and-dump inside the trend (HEI-style) → Reject: freak candle", r.grade === "Reject" && /freak/.test((r.qualityNotes || []).join(" ")), `${r.grade} ${r.reason || ""}: ${(r.qualityNotes || []).join("; ")}`);
+  ok("pump-and-dump inside the trend (HEI-style) → Reject: freak candle / wild swings", r.grade === "Reject" && /freak|wild/.test((r.qualityNotes || []).join(" ")), `${r.grade} ${r.reason || ""}: ${(r.qualityNotes || []).join("; ")}`);
+}
+// ---- HEI 8H real export (13 Dec): repeated dumps and pumps inside the trend → Reject ----
+{
+  const IV = { "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
+  const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "HEIUSDT_8H_2026-12-13-03-48.json"))), native = {};
+  for (const iv in d.bybitRows) native[iv] = G.parseBybit(d.bybitRows[iv], IV[iv], d.now);
+  const r = G.evaluate(d.symbol, G.PRESETS.find((p) => p.entry === d.entry), { native, now: d.now });
+  ok("HEI 8H: wild swings inside the trend → Reject (owner: 'way out of whack')", r.grade === "Reject" && /wild|freak/.test((r.qualityNotes || []).join(" ")), `${r.grade}: ${(r.qualityNotes || []).join("; ")}`);
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

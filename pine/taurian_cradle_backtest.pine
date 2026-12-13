@@ -1,8 +1,8 @@
 //@version=5
-// Taurian Trader — Cradle strategy backtest (v1.4, 12 Dec 2026: trailing method choice; 2R/3R scale-outs; No-TP plan; abnormal-candle filter)
+// Taurian Trader — Cradle strategy backtest (v1.5, 13 Dec 2026: + entry candle close rule by candle colour)
 // Built from the owner's rules (project notes: GP_Trading_Rulebook, GP_Entry_Calibration, GP_Build_Status).
 // One symbol / one timeframe at a time. Put it on a Bybit perp chart (e.g. BYBIT:EDGEUSDT.P, 1D) and open the Strategy Tester.
-strategy("Taurian Cradle Backtest v1.4", shorttitle="Taurian BT", overlay=true,
+strategy("Taurian Cradle Backtest v1.5", shorttitle="Taurian BT", overlay=true,
      initial_capital=3428, default_qty_type=strategy.fixed,
      commission_type=strategy.commission.percent, commission_value=0.05,   // TradingView charts one fee on every fill: 0.05% (taker) = slightly conservative
      pyramiding=0, max_bars_back=1000)
@@ -19,7 +19,8 @@ htf      = input.timeframe("D", "Backup timeframe (e.g. 4H entry → 8H/12H/D)",
 
 g2 = "Entry candle"
 csLen    = input.int(10,     "Small candle (CSμ): range below median of last N candles", group=g2)
-closeFrac= input.float(0.30, "Close within this fraction of the range on the trade side", group=g2)
+closeFrac= input.float(0.30, "Candle closed AGAINST the trade: close within this fraction on the trade side", group=g2)
+closeWon = input.float(0.50, "Candle closed the trade's way (red for a short): close within this fraction", group=g2)
 maxZone  = input.int(4,      "Max candles touching the zone this pullback", group=g2)
 fibMax   = input.float(0.70, "TP1 must sit within this fib (0 = pullback extreme, 1 = leg extreme)", group=g2)
 spikeX   = input.float(5.0,  "Skip after an abnormal candle ≥ this × normal size (last 30, any shape; 0 = off)", group=g2)
@@ -150,7 +151,7 @@ trigS = low - tick
 limS  = trigS * (1 - slip)
 tpS   = f_tpShort(limS, stopS)
 fibLvlS = pbS - fibMax * (pbS - legS)
-eligS = high >= e10 and close <= e20 and isSmall and (close - low) <= closeFrac * rng and
+eligS = high >= e10 and close <= e20 and isSmall and (close - low) <= (close < open ? math.max(closeFrac, closeWon) : closeFrac) * rng and
      zoneS <= maxZone and bar_index - legBarS >= 2 and not na(pbS)
 setupS = dirMode != "Long only" and noSpike and trendS and htfS and structS and macdOkS and eligS and not usedS and tpS >= fibLvlS
 
@@ -160,7 +161,7 @@ trigL = high + tick
 limL  = trigL * (1 + slip)
 tpL   = f_tpLong(limL, stopL)
 fibLvlL = pbL + fibMax * (legL - pbL)
-eligL = low <= e10 and close >= e20 and isSmall and (high - close) <= closeFrac * rng and
+eligL = low <= e10 and close >= e20 and isSmall and (high - close) <= (close > open ? math.max(closeFrac, closeWon) : closeFrac) * rng and
      zoneL <= maxZone and bar_index - legBarL >= 2 and not na(pbL)
 setupL = dirMode != "Short only" and noSpike and trendL and htfL and structL and macdOkL and eligL and not usedL and tpL <= fibLvlL
 
