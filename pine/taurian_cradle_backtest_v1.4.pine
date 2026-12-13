@@ -326,6 +326,6 @@ plotshape(setupS, "Short entry candle", shape.triangledown, location.abovebar, c
 plotshape(setupL, "Long entry candle", shape.triangleup, location.belowbar, color.new(#34e8ac, 0), size=size.tiny)
 active = pendDir != 0 or strategy.position_size != 0
 plot(active ? pStop : na, "Stop", color=color.red, style=plot.style_linebr)
-plot(active ? pTp : na, isNoTP ? "1R (stop to entry)" : "TP1", color=color.lime, style=plot.style_linebr)
+plot(active ? pTp : na, "TP1 (or 1R level on the No TP plan)", color=color.lime, style=plot.style_linebr)
 plot(active and xR > 0 ? xLvl : na, "2R/3R scale-out", color=color.aqua, style=plot.style_linebr)
 plot(strategy.position_size != 0 and tp1Done ? runStop : na, "Runner stop", color=color.orange, style=plot.style_linebr)
