@@ -1,0 +1,146 @@
+/* Taurian Trader — Trend Following strategy engine (v0.7, owner 13 Dec 2026).
+ * A rebuild of "The Inspired Traders Trend Following Strategy" (RhysSharman, TradingView),
+ * fitted to its published BINANCE:BTCUSDT 1D trade list: 21/21 entries and 20/21 exits match.
+ * Plain script: works in the browser (window.GPTrend) and in Node (module.exports).
+ *
+ * Rules (daily candles, long only):
+ *   ENTRY  close > highest close of the previous 39 days (i.e. a 40-day closing high)
+ *          AND close > 50-day simple moving average
+ *          AND at least 9 days since the last exit filled
+ *   EXIT   close < lowest close of the previous 19 days (a 20-day closing low)
+ *          OR the +100% take-profit limit order fills
+ *   Signals are judged on the daily close and filled at the next day's open.
+ *   No in-market stop: the original rode through a >20% dip (Feb 2022). The 20% line is a reference only.
+ */
+(function (root) {
+  "use strict";
+
+  const CFG = {
+    breakoutLen: 39, // previous closes the close must beat
+    smaLen: 50,
+    exitLen: 19,     // previous closes the close must fall below
+    cooldown: 9,     // days after an exit fills before a new entry signal counts
+    tpPct: 100,
+    refStopPct: 20,  // drawn only, never placed (matches the original)
+    watchPct: 5,     // "near a breakout": last close within this % of the breakout level
+  };
+  const DAY = 86400000;
+
+  function sma(values, n) {
+    const out = new Array(values.length).fill(NaN); let s = 0;
+    for (let i = 0; i < values.length; i++) { s += values[i]; if (i >= n) s -= values[i - n]; if (i >= n - 1) out[i] = s / n; }
+    return out;
+  }
+  function maxPrev(c, i, n) { let m = -Infinity; for (let k = Math.max(0, i - n); k < i; k++) if (c[k] > m) m = c[k]; return m; }
+  function minPrev(c, i, n) { let m = Infinity; for (let k = Math.max(0, i - n); k < i; k++) if (c[k] < m) m = c[k]; return m; }
+
+  // Replays the strategy over closed daily candles (oldest first).
+  // Returns every trade plus the state after the latest close, including orders waiting for the next open.
+  function replay(closedBars, cfg = CFG) {
+    const c = closedBars.map((b) => b.c), avg = sma(c, cfg.smaLen);
+    const first = Math.max(cfg.breakoutLen, cfg.smaLen - 1);
+    const trades = [];
+    let pos = null, lastExit = -Infinity, pendEntry = false, pendExit = false;
+    for (let i = 0; i < closedBars.length; i++) {
+      const b = closedBars[i];
+      if (pendExit && pos) { closeTrade(i, b.o, "Exit (20-day closing low)"); }
+      pendExit = false;
+      if (pendEntry && !pos) { pos = { entryIdx: i, entryT: b.t, entry: b.o, tp: b.o * (1 + cfg.tpPct / 100) }; }
+      pendEntry = false;
+      if (pos && i > pos.entryIdx) {
+        if (b.o >= pos.tp) closeTrade(i, b.o, "Take profit (+100%)");
+        else if (b.h >= pos.tp) closeTrade(i, pos.tp, "Take profit (+100%)");
+      }
+      if (i < first) continue;
+      if (pos) { if (c[i] < minPrev(c, i, cfg.exitLen)) pendExit = true; }
+      else if (i - lastExit >= cfg.cooldown && c[i] > maxPrev(c, i, cfg.breakoutLen) && c[i] > avg[i]) pendEntry = true;
+    }
+    function closeTrade(i, px, why) {
+      trades.push({ entryT: pos.entryT, entry: pos.entry, exitT: closedBars[i].t, exit: px, why, ret: px / pos.entry - 1, days: i - pos.entryIdx });
+      pos = null; lastExit = i;
+    }
+    const n = closedBars.length, li = n - 1;
+    return {
+      trades, pos, pendEntry, pendExit, lastIdx: li,
+      daysSinceExit: Number.isFinite(lastExit) ? li - lastExit : Infinity,
+      ready: n > first,
+      sma: avg[li],
+      // Levels for the NEXT close (today's close is part of the window).
+      breakoutLevel: maxPrev(c, n, cfg.breakoutLen),
+      exitLevel: minPrev(c, n, cfg.exitLen),
+    };
+  }
+
+  // Scanner view for one symbol. bars: parsed daily candles (closed + the forming one).
+  function evaluate(symbol, bars, cfg = CFG) {
+    const closed = bars.filter((b) => b.closed), live = bars.find((b) => !b.closed) || null;
+    const res = { symbol, strategy: "trend", entry: "Daily", direction: "Long", checks: [], status: "None", alert: false };
+    if (closed.length < Math.max(cfg.breakoutLen, cfg.smaLen) + 1) { res.reason = `Needs ${Math.max(cfg.breakoutLen, cfg.smaLen) + 1}+ daily candles (has ${closed.length})`; return res; }
+    const r = replay(closed, cfg), last = closed[closed.length - 1];
+    const price = live ? live.c : last.c;
+    Object.assign(res, {
+      close: last.c, closeT: last.t, price, sma: r.sma, breakoutLevel: r.breakoutLevel, exitLevel: r.exitLevel,
+      nextClose: (live ? live.t : last.t + DAY) + DAY, liveT: live ? live.t : null,
+      recentTrades: r.trades.slice(-5).reverse(),
+      history: { trades: r.trades.length, wins: r.trades.filter((t) => t.ret > 0).length, fromT: closed[0].t },
+    });
+    const prevClose = closed[closed.length - 2].c, cPrev = closed.map((b) => b.c);
+    const brkLvlToday = maxPrev(cPrev, closed.length - 1, cfg.breakoutLen), exitLvlToday = minPrev(cPrev, closed.length - 1, cfg.exitLen);
+    const pct = (a, b) => `${((a / b - 1) * 100).toFixed(1)}%`;
+
+    if (r.pendEntry) {
+      res.status = "Entry"; res.alert = true;
+      res.statusDetail = "Daily close made a new 40-day closing high above the 50-day SMA. Original rule: buy at the next daily open.";
+      res.plan = { entry: last.c, tp: last.c * (1 + cfg.tpPct / 100), refStop: last.c * (1 - cfg.refStopPct / 100), note: "Entry price is the next open; levels shown from today's close." };
+    } else if (r.pos && r.pendExit) {
+      res.status = "Exit"; res.alert = true;
+      res.statusDetail = "Daily close fell to a new 20-day closing low. Original rule: sell at the next daily open.";
+    } else if (r.pos) {
+      res.status = "In trade";
+      res.statusDetail = `Long since ${dateStr(r.pos.entryT)} at ${fmt(r.pos.entry)}.`;
+    } else if (r.daysSinceExit < cfg.cooldown) {
+      res.status = "Cooling off";
+      res.statusDetail = `Last trade closed ${r.daysSinceExit} day(s) ago; new entries count after ${cfg.cooldown}.`;
+    } else if (last.c > r.sma && r.breakoutLevel / last.c - 1 <= cfg.watchPct / 100) {
+      res.status = "Watch";
+      res.statusDetail = `Close is ${pct(r.breakoutLevel, last.c)} below the breakout level, above the 50-day SMA.`;
+    }
+    if (r.pos) {
+      res.trade = {
+        entryT: r.pos.entryT, entry: r.pos.entry, tp: r.pos.tp, refStop: r.pos.entry * (1 - cfg.refStopPct / 100),
+        days: r.lastIdx - r.pos.entryIdx + 1, gain: price / r.pos.entry - 1,
+      };
+    }
+    // Forming-candle previews: never a confirmed signal.
+    if (live && res.status === "Watch" && live.c > r.breakoutLevel)
+      res.preview = `Live price ${fmt(live.c)} is above the breakout level ${fmt(r.breakoutLevel)}. Unconfirmed: it only counts if the daily candle closes above it.`;
+    if (live && res.status === "In trade" && live.c < r.exitLevel)
+      res.preview = `Live price ${fmt(live.c)} is below the exit level ${fmt(r.exitLevel)}. Unconfirmed: it only counts if the daily candle closes below it.`;
+    if (live && res.trade && res.status === "In trade" && live.h >= res.trade.tp)
+      res.preview = `Live high reached the +100% take-profit ${fmt(res.trade.tp)}: the limit order would have filled.`;
+
+    // Checks on the latest close, in the same shape as the Cradle checks.
+    const D = "Daily";
+    if (r.pos && !r.pendEntry) {
+      res.checks.push({ tf: D, name: "Still above the 20-day closing low", pass: !r.pendExit, detail: `close ${fmt(last.c)} vs lowest of previous ${cfg.exitLen} closes ${fmt(exitLvlToday)}` });
+      res.checks.push({ tf: D, name: "Take profit not yet hit", pass: true, detail: `TP ${fmt(r.pos.tp)} (+${cfg.tpPct}%)` });
+    } else {
+      res.checks.push({ tf: D, name: "40-day closing high", pass: last.c > brkLvlToday, detail: `close ${fmt(last.c)} vs highest of previous ${cfg.breakoutLen} closes ${fmt(brkLvlToday)}` });
+      res.checks.push({ tf: D, name: "Above the 50-day SMA", pass: last.c > r.sma, detail: `SMA ${fmt(r.sma)}` });
+      res.checks.push({ tf: D, name: `${cfg.cooldown}+ days since the last exit`, pass: r.daysSinceExit >= cfg.cooldown, detail: Number.isFinite(r.daysSinceExit) ? `${r.daysSinceExit} day(s)` : "no earlier trade in the data" });
+    }
+    res.checks.push({ tf: D, name: "Previous close (for reference)", pass: true, detail: fmt(prevClose) });
+    return res;
+  }
+
+  const STATUS_ORDER = { Entry: 0, Exit: 1, "In trade": 2, Watch: 3, "Cooling off": 4, None: 5 };
+  function sortResults(a, b) {
+    return (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]) || ((b.turnover || 0) - (a.turnover || 0));
+  }
+
+  function dateStr(t) { return new Date(t).toISOString().slice(0, 10); }
+  function fmt(x) { if (!Number.isFinite(x)) return String(x); const a = Math.abs(x); return a >= 100 ? x.toFixed(2) : a >= 1 ? x.toFixed(4) : x.toPrecision(5); }
+
+  const API = { CFG, sma, replay, evaluate, sortResults, STATUS_ORDER, dateStr, fmt };
+  if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPTrend = API;
+})(typeof window !== "undefined" ? window : globalThis);

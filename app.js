@@ -2,6 +2,7 @@
 (function () {
   "use strict";
   const G = window.GPEngine;
+  const T = window.GPTrend; // v0.7: Trend Following strategy (owner, 13 Dec)
   const API = "https://api.bybit.com/v5/market/";
   const STORE = "gpth-v1";
   const CONCURRENCY = 8;
@@ -16,6 +17,8 @@
   // v0.5.4 (owner, 11 Dec): always open on BTC (keeps the last chart timeframe you used).
   state.saved.chart = { symbol: "BTCUSDT", tf: state.saved.chart?.tf || "4H" };
   state.saved.showAll ??= false;
+  state.saved.strategy ??= "cradle";
+  const isTrend = () => state.saved.strategy === "trend";
   // v0.3: switch the 15m on once for people who already had saved timeframes (owner, 3 Dec). After that it's their choice.
   if (!state.saved.v03) { if (!state.saved.enabled.includes("15m")) state.saved.enabled.unshift("15m"); state.saved.v03 = true; save(); }
 
@@ -70,6 +73,7 @@
   // ---------- Scan ----------
   async function scan() {
     if (state.running) return;
+    if (isTrend()) return scanTrend();
     const presets = G.PRESETS.filter((p) => state.saved.enabled.includes(p.entry));
     if (!presets.length) { $("progress").textContent = "Switch on at least one timeframe."; return; }
     const ctl = new AbortController(); state.abort = ctl; state.running = true; uiRunning(true);
@@ -141,6 +145,109 @@
   }
   function slim(r) { const { checks, ...rest } = r; return { ...rest, checks: checks.map(({ tf, name, pass, detail }) => ({ tf, name, pass, detail })) }; }
 
+  // ---------- Trend Following scan (v0.7) ----------
+  // One request per market: up to 1000 daily candles, replayed through the strategy so the app knows
+  // whether the system would be in a trade, where it entered, and what happens at the next open.
+  async function fetchDaily(symbol, signal) { const raw = await fetchNative(symbol, ["D"], signal); return { raw, bars: G.parseBybit(raw.rows.D, IV_MS.D, raw.now) }; }
+  async function scanTrend() {
+    const ctl = new AbortController(); state.abort = ctl; state.running = true; uiRunning(true);
+    const results = [], errors = [], prev = state.saved.trendScan;
+    let markets = [], completed = false;
+    try {
+      $("progress").textContent = "Loading Bybit market list…";
+      markets = await universe(ctl.signal);
+      state.rawCache.clear();
+      await pool(markets, async (m) => {
+        try {
+          const { raw, bars } = await fetchDaily(m.symbol, ctl.signal);
+          const r = T.evaluate(m.symbol, bars);
+          if (r.status !== "None") { r.turnover = m.turnover; results.push(r); state.rawCache.set(m.symbol, raw); }
+        } catch (e) { if (!ctl.signal.aborted) errors.push(`${m.symbol}: ${e.message}`); }
+      }, ctl.signal, (n) => { $("progress").textContent = `Checked ${n} of ${markets.length} · ${results.filter((r) => r.alert).length} signals`; });
+      completed = !ctl.signal.aborted;
+    } catch (e) {
+      if (!ctl.signal.aborted) { errors.unshift(e.message); $("progress").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    }
+    let merged = results;
+    if (!completed && prev?.results) {
+      const seen = new Set(results.map((r) => r.symbol));
+      merged = results.concat(prev.results.filter((a) => !seen.has(a.symbol)).map((a) => ({ ...a, stale: true })));
+    }
+    if (markets.length || merged.length) { state.saved.trendScan = { at: Date.now(), complete: completed, checked: markets.length, results: merged, errors: errors.slice(0, 200) }; save(); }
+    state.running = false; uiRunning(false);
+    if (completed) $("progress").textContent = `Done · ${new Date().toLocaleTimeString()}`;
+    else if (ctl.signal.aborted) $("progress").textContent = "Stopped — partial results kept, earlier results preserved.";
+    render();
+  }
+  const TREND_GROUPS = [["Entry", "Enter long at next open", "gold"], ["Exit", "Exit at next open", ""], ["In trade", "In a trade (system position)", ""], ["Watch", "Watch: within 5% of a breakout", ""]];
+  function trendGroups(s) { const g = {}; for (const [k] of TREND_GROUPS) g[k] = []; for (const r of [...s.results].sort(T.sortResults)) if (g[r.status]) g[r.status].push(r); return g; }
+  function trendBadge(st) { const c = st === "Entry" ? "b-entry" : st === "Exit" ? "b-exit" : st === "In trade" ? "b-zone" : st === "Watch" ? "b-appr" : "b-off"; return `<span class="badge ${c}">${esc(st)}</span>`; }
+  const fp = (x) => (Number.isFinite(x) ? T.fmt(x) : "–");
+  const pctS = (x) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}%`;
+  function renderTrend() {
+    const s = state.saved.trendScan;
+    if (!s) { $("stats").hidden = true; $("summary").innerHTML = "Trend Following: press Scan market to check every Bybit USDT perp on the daily chart."; $("errors").innerHTML = ""; $("list").innerHTML = ""; return; }
+    const g = trendGroups(s);
+    $("stats").hidden = false;
+    $("stats").innerHTML = `<div class="stat"><div class="lbl">Markets scanned</div><div class="val cyan">${s.checked}</div></div>
+      <div class="stat"><div class="lbl">New entries</div><div class="val long">${g.Entry.length}</div></div>
+      <div class="stat"><div class="lbl">Exits</div><div class="val short">${g.Exit.length}</div></div>`;
+    $("summary").innerHTML = `${s.complete ? "" : "<span>Partial scan</span>"}
+      <span>In a trade: <b>${g["In trade"].length}</b> · Watch: <b>${g.Watch.length}</b></span>
+      <span>Daily close 11am Melb (00:00 UTC) · Scan ${new Date(s.at).toLocaleString("en-AU")}</span>`;
+    $("errors").innerHTML = s.errors.length ? `<details><summary>${s.errors.length} symbols couldn't be checked</summary>${s.errors.map(esc).join("<br>")}</details>` : "";
+    const shown = state.saved.showAll ? TREND_GROUPS : TREND_GROUPS.slice(0, 2);
+    let html = "";
+    if (!state.saved.showAll) { const hid = g["In trade"].length + g.Watch.length; if (hid) html += `<div class="note">${hid} in-trade and watch coins hidden. Switch to "Everything" to see them.</div>`; }
+    for (const [k, title, cls] of shown) {
+      html += `<div class="group-title ${cls}">${title} · ${g[k].length}</div>`;
+      if (!g[k].length) html += `<div class="muted small">None this scan.</div>`;
+      for (const r of g[k]) {
+        const line = k === "Entry" ? `Close ${fp(r.close)} · TP ${fp(r.plan?.tp)} · 20-day exit ${fp(r.exitLevel)}`
+          : k === "Watch" ? `Close ${fp(r.close)} · breakout above ${fp(r.breakoutLevel)}`
+          : r.trade ? `In ${r.trade.days}d · <span class="${r.trade.gain >= 0 ? "long" : "short"}">${pctS(r.trade.gain)}</span> · exit below ${fp(r.exitLevel)}` : "";
+        html += `<button class="row panel ${state.selected?.symbol === r.symbol ? "active" : ""}" data-sym="${esc(r.symbol)}">
+          <div class="top"><span class="sym">${esc(r.symbol.replace("USDT", ""))} <span class="long">Long</span></span>
+          <span class="small muted" data-close="${r.nextClose}">${countdown(r.nextClose)}</span></div>
+          <div class="small">${trendBadge(r.status)}<span class="muted">${line}</span></div>
+          ${r.preview ? `<div class="small err">⏳ ${esc(r.preview)}</div>` : ""}
+          ${r.stale ? `<div class="small muted">from earlier scan</div>` : ""}
+        </button>`;
+      }
+    }
+    $("list").innerHTML = html;
+    $("list").querySelectorAll(".row").forEach((el) => el.addEventListener("click", () => select(el.dataset.sym)));
+    if (state.selected) renderDetail();
+  }
+  function renderTrendDetail(a) {
+    const h = a.history || {};
+    const tradeRows = (a.recentTrades || []).map((x) => `<li>${T.dateStr(x.entryT)} → ${T.dateStr(x.exitT)} · ${fp(x.entry)} → ${fp(x.exit)} · <span class="${x.ret >= 0 ? "pass" : "fail"}">${pctS(x.ret)}</span> <span class="muted">(${esc(x.why)}, ${x.days}d)</span></li>`).join("");
+    $("detail").innerHTML = `
+      <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="long">Long</span> · Trend following${state.selected.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
+      <div class="small muted">Daily chart · 40-day closing-high breakout · 20-day closing-low exit · +100% take profit${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
+      <p>${trendBadge(a.status)} ${esc(a.statusDetail || a.reason || "No signal on the latest daily close.")}</p>
+      ${a.preview ? `<p class="err small">⏳ ${esc(a.preview)}</p>` : ""}
+      ${a.nextClose ? `<p class="small">Next daily close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
+      ${a.plan ? `<h3 class="group-title">Plan (original's rules)</h3><ul class="small">
+        <li>Entry: market buy at the next daily open (≈ ${fp(a.plan.entry)})</li>
+        <li>Take profit: limit order at +100% ≈ <b>${fp(a.plan.tp)}</b> (always placed in the original)</li>
+        <li>Exit: on a daily close below the 20-day closing low (now ${fp(a.exitLevel)}; it rises as the trend runs)</li>
+        <li class="muted">20% reference stop ≈ ${fp(a.plan.refStop)}: drawn only; the original didn't place it</li>
+        <li class="muted">Original sizing: position = 5% of the account (500 USDT on 10,000)</li></ul>` : ""}
+      ${a.trade ? `<h3 class="group-title">System position</h3><ul class="small">
+        <li>Entered ${T.dateStr(a.trade.entryT)} at ${fp(a.trade.entry)} · ${a.trade.days} day(s) · now <span class="${a.trade.gain >= 0 ? "pass" : "fail"}">${pctS(a.trade.gain)}</span></li>
+        <li>Take profit ${fp(a.trade.tp)} · exit on a close below ${fp(a.exitLevel)}</li>
+        <li class="muted">This is where the rules would be, replayed from ${T.dateStr(h.fromT)}. It isn't your own position.</li></ul>` : ""}
+      <h3 class="group-title">Checks (latest daily close)</h3>
+      <ul class="checks small">${(a.checks || []).map((c) => `<li><span class="${c.pass ? "pass" : "fail"}">${c.pass ? "✓" : "✗"}</span> ${esc(c.name)} — <span class="muted">${esc(c.detail)}</span></li>`).join("")}</ul>
+      <div class="small">Close ${fp(a.close)} · 50-day SMA ${fp(a.sma)} · next breakout level ${fp(a.breakoutLevel)} · next exit level ${fp(a.exitLevel)}</div>
+      ${tradeRows ? `<h3 class="group-title">Recent system trades on this coin</h3><ul class="small">${tradeRows}</ul><div class="small muted">${h.wins}/${h.trades} winners since ${T.dateStr(h.fromT)}</div>` : ""}
+      <div class="toolbar"><button id="exportBtn">Export candles</button><span class="small muted">Saves the daily candles behind this result.</span></div>
+      <p class="note">Signals are rule checks on closed daily candles, not predictions. Anything marked ⏳ is the forming candle and isn't confirmed.</p>`;
+    $("exportBtn").addEventListener("click", () => exportCandles(a));
+    $("detail").scrollTop = 0;
+  }
+
   // ---------- Rendering ----------
   function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
   function stageBadge(s) { const c = s === "In the zone" ? "b-zone" : s === "Approaching" ? "b-appr" : s === "Through the zone" ? "b-thru" : "b-off"; return `<span class="badge ${c}">${esc(s)}</span>`; }
@@ -157,8 +264,9 @@
   }
 
   function render() {
+    if (isTrend()) return renderTrend();
     const s = state.saved.scan;
-    if (!s) return;
+    if (!s) { $("stats").hidden = true; $("summary").textContent = "Press Scan market. Scans run only while this page is open."; $("errors").innerHTML = ""; $("list").innerHTML = ""; return; }
     const longA = s.alerts.filter((a) => a.direction === "Long").length, shortA = s.alerts.length - longA;
     $("stats").hidden = false;
     $("stats").innerHTML = `<div class="stat"><div class="lbl">Markets scanned</div><div class="val cyan">${s.checked}</div></div>
@@ -195,6 +303,14 @@
   }
 
   function select(sym) {
+    if (isTrend()) {
+      const r = state.saved.trendScan.results.find((x) => x.symbol === sym); if (!r) return;
+      state.selected = { symbol: sym, alerts: [r], idx: 0, trend: true };
+      state.saved.chart = { symbol: sym, tf: "Daily" }; save();
+      render(); renderDetail(); renderChart();
+      if (window.innerWidth < 900) $("detail").scrollIntoView({ behavior: "smooth" });
+      return;
+    }
     const alerts = state.saved.scan.alerts.filter((a) => a.symbol === sym).sort(G.sortAlerts);
     state.selected = { symbol: sym, alerts, idx: 0 };
     state.saved.chart = { symbol: sym, tf: alerts[0].entry }; save();
@@ -205,6 +321,7 @@
   function renderDetail() {
     const sel = state.selected; if (!sel) return;
     const a = sel.alerts[sel.idx];
+    if (sel.trend) return renderTrendDetail(a);
     const tabs = sel.alerts.length > 1 ? `<div class="toolbar">${sel.alerts.map((x, i) => `<button class="chip" aria-pressed="${i === sel.idx}" data-i="${i}">${x.entry}</button>`).join("")}</div>` : "";
     const byTf = {}; a.checks.forEach((c) => (byTf[c.tf] ??= []).push(c));
     const verdict = a.alert
@@ -237,6 +354,18 @@
     let sym = $("checkSym").value.trim().toUpperCase().replace(/\.P$/, "").replace(/^BYBIT:/, "");
     if (!sym) return;
     if (!sym.endsWith("USDT")) sym += "USDT";
+    if (isTrend()) {
+      $("progress").textContent = `Checking ${sym} daily…`;
+      try {
+        const { raw, bars } = await fetchDaily(sym);
+        const r = T.evaluate(sym, bars); state.rawCache.set(sym, raw);
+        state.selected = { symbol: sym, alerts: [r], idx: 0, trend: true, checked: true };
+        state.saved.chart = { symbol: sym, tf: "Daily" }; save();
+        $("progress").textContent = `Checked ${sym} daily`;
+        render(); renderDetail(); renderChart();
+      } catch (err) { $("progress").innerHTML = `<span class="err">${esc(sym)}: ${esc(err.message)}</span>`; }
+      return;
+    }
     const p = G.PRESETS.find((x) => x.entry === $("checkTf").value);
     $("progress").textContent = `Checking ${sym} ${p.entry}…`;
     try {
@@ -282,7 +411,7 @@
     $("chartTitle").textContent = symbol;
     $("chartTf").value = tf;
     $("tvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent("BYBIT:" + symbol + ".P")}&interval=${encodeURIComponent(iv)}`;
-    const key = symbol + "|" + iv; if (key === chartKey) return; chartKey = key;
+    const key = symbol + "|" + iv + "|" + state.saved.strategy; if (key === chartKey) return; chartKey = key;
     if (!window.TradingView) { $("tv").innerHTML = `<p class="muted" style="padding:12px">Chart couldn't load. Use Open in TradingView.</p>`; return; }
     $("tv").innerHTML = "";
     new window.TradingView.widget({
@@ -299,16 +428,35 @@
         "mainSeriesProperties.candleStyle.borderUpColor": "#34e8ac", "mainSeriesProperties.candleStyle.borderDownColor": "#ff4785",
         "mainSeriesProperties.candleStyle.wickUpColor": "#34e8ac", "mainSeriesProperties.candleStyle.wickDownColor": "#ff4785",
       },
-      studies: [
-        { id: "MAExp@tv-basicstudies", inputs: { length: 10 } },
-        { id: "MAExp@tv-basicstudies", inputs: { length: 20 } },
-        { id: "MACD@tv-basicstudies", inputs: { fastLength: 12, slowLength: 26, MACDLength: 9 } },
-      ],
+      studies: isTrend()
+        ? [{ id: "MASimple@tv-basicstudies", inputs: { length: 50 } }] // v0.7: the trend filter (50-day SMA)
+        : [
+          { id: "MAExp@tv-basicstudies", inputs: { length: 10 } },
+          { id: "MAExp@tv-basicstudies", inputs: { length: 20 } },
+          { id: "MACD@tv-basicstudies", inputs: { fastLength: 12, slowLength: 26, MACDLength: 9 } },
+        ],
     });
   }
 
   // ---------- Controls ----------
-  function uiRunning(on) { $("scanBtn").disabled = on; $("stopBtn").hidden = !on; $("tfToggles").querySelectorAll("button").forEach((b) => (b.disabled = on)); }
+  function uiRunning(on) { $("scanBtn").disabled = on; $("stopBtn").hidden = !on; document.querySelectorAll("#tfToggles button, #stratSwitch button").forEach((b) => (b.disabled = on)); }
+  // v0.7: switch between the Cradle scanner and the Trend Following scanner. Each keeps its own last scan.
+  function setStrategy(m) {
+    state.saved.strategy = m; save();
+    $("stratSwitch").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.strat === m)));
+    const tr = m === "trend";
+    $("tfToggles").hidden = tr; $("btLink").hidden = tr; $("checkTf").hidden = tr;
+    $("showA").textContent = tr ? "Signals only" : "A-grade only";
+    $("showAll").textContent = tr ? "Everything" : "Everything that qualifies";
+    $("tvCopy").textContent = tr ? "Copy entries" : "Copy A-grade";
+    $("tvCopy").title = tr ? "Copies today's new entries as BYBIT:XXXUSDT.P, comma-separated" : "Copies the A-grade coins as BYBIT:XXXUSDT.P, comma-separated. In TradingView open your coloured list, click +, paste, Enter.";
+    $("tvCopyBoth").textContent = tr ? "Copy all" : "Copy both";
+    state.selected = null;
+    $("detail").innerHTML = `<span class="muted">${tr ? "Select a coin to see the trend-following signal and levels, or check any chart above." : "Select an alert to see why it qualified, or check any chart above."}</span>`;
+    if (tr) state.saved.chart.tf = "Daily";
+    render(); renderChart();
+  }
+  $("stratSwitch").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { if (!state.running && b.dataset.strat !== state.saved.strategy) setStrategy(b.dataset.strat); }));
   function buildToggles() {
     $("tfToggles").innerHTML = G.PRESETS.map((p) => `<button class="chip" data-tf="${p.entry}" aria-pressed="${state.saved.enabled.includes(p.entry)}" title="${p.entry} entry · ${p.backup} backup · ${p.context} context">${p.entry}</button>`).join("");
     $("tfToggles").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
@@ -333,11 +481,15 @@
   // v0.5.5 (owner, 11 Dec): export the coins currently shown in the list (A-grade only, or everything, as filtered),
   // in list order, as TradingView symbols. TradingView accepts a comma-separated paste in a watchlist's "+" box.
   // v0.5.6: buttons work regardless of the filter — A-grade only, or both lists (A-grade first, then Be aware).
-  function tvGroups() { const s = state.saved.scan; if (!s) return null; const g = groupScan(s); const t = (l) => l.map(([sym]) => `BYBIT:${sym}.P`); return { a: t(g["A-grade"]), b: t(g["Be aware"]) }; }
+  function tvGroups() {
+    if (isTrend()) { const s = state.saved.trendScan; if (!s) return null; const g = trendGroups(s); const t = (l) => l.map((r) => `BYBIT:${r.symbol}.P`);
+      return { a: t(g.Entry), b: t([...g.Exit, ...g["In trade"], ...g.Watch]), la: "Entries", lb: "Exits, in trade, watch" }; }
+    const s = state.saved.scan; if (!s) return null; const g = groupScan(s); const t = (l) => l.map(([sym]) => `BYBIT:${sym}.P`); return { a: t(g["A-grade"]), b: t(g["Be aware"]), la: "A-grade", lb: "Be aware" };
+  }
   async function tvCopy(both) {
     const g = tvGroups(); const syms = g ? (both ? [...g.a, ...g.b] : g.a) : [];
     if (!syms.length) { alertNote(g ? "No coins in that list this scan." : "Nothing to copy yet. Run a scan first."); return; }
-    const text = syms.join(","), what = both ? `${g.a.length} A-grade + ${g.b.length} Be aware` : `${g.a.length} A-grade`;
+    const text = syms.join(","), what = both ? `${g.a.length} ${g.la} + ${g.b.length} ${g.lb}` : `${g.a.length} ${g.la}`;
     try { await navigator.clipboard.writeText(text); $("tvText").hidden = true; alertNote(`Copied ${what} coins. In TradingView: open your coloured list → + → paste → Enter.`); }
     catch { $("tvText").hidden = false; $("tvText").value = text; $("tvText").select(); alertNote("Couldn't copy automatically. The list is selected in the box: press Ctrl+C."); }
   }
@@ -346,12 +498,12 @@
   $("tvFile").addEventListener("click", () => {
     const g = tvGroups(); if (!g || !(g.a.length + g.b.length)) { alertNote("Nothing to export yet. Run a scan first."); return; }
     // TradingView's Import list understands ###Section headings
-    const parts = []; if (g.a.length) parts.push("###A-grade", ...g.a); if (g.b.length) parts.push("###Be aware", ...g.b);
+    const parts = []; if (g.a.length) parts.push("###" + g.la, ...g.a); if (g.b.length) parts.push("###" + g.lb, ...g.b);
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([parts.join(",")], { type: "text/plain" }));
-    link.download = `Taurian_${new Date().toISOString().slice(0, 10)}.txt`;
+    link.download = `Taurian_${isTrend() ? "Trend_" : ""}${new Date().toISOString().slice(0, 10)}.txt`;
     document.body.appendChild(link); link.click(); link.remove();
-    alertNote(`Downloaded ${g.a.length} A-grade + ${g.b.length} Be aware coins (in two sections) for TradingView's Import list.`);
+    alertNote(`Downloaded ${g.a.length} ${g.la} + ${g.b.length} ${g.lb} coins (in two sections) for TradingView's Import list.`);
   });
   // v0.5.2 (owner, 10 Dec): Down / Up arrow keys step through the candidates in the list.
   document.addEventListener("keydown", (e) => {
@@ -381,5 +533,5 @@
   })();
   setInterval(() => document.querySelectorAll("[data-close]").forEach((el) => (el.textContent = countdown(+el.dataset.close))), 1000);
 
-  buildToggles(); render(); renderChart();
+  buildToggles(); setStrategy(state.saved.strategy);
 })();

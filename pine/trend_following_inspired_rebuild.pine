@@ -1,0 +1,157 @@
+//@version=5
+// Trend Following Breakout: a rebuild of "The Inspired Traders Trend Following Strategy",
+// worked out from its published strategy report (BINANCE:BTCUSDT, 1D, Aug 2017 - May 2023).
+//
+// Rules, fitted by backtesting against the original's 21 BTC trades (matches 21/21 entries,
+// 20/21 exits on Binance daily data):
+//   ENTRY  daily close is the highest close of the last 40 days (above the previous 39)
+//          AND close is above the 50-day SMA
+//          AND at least 9 bars have passed since the last exit filled
+//   EXIT   daily close is the lowest close of the last 20 days (below the previous 19)
+//          OR +100% take-profit limit order fills
+//   All signals on the daily close, filled at the next day's open. Long only.
+//   Size = Account Equity x Risk % / price (500 USDT on 10,000 at 5%).
+//   The 20% stop is drawn but not placed: the original rode through a >20% dip in Feb 2022.
+//
+// CHECK: on BINANCE:BTCUSDT 1D, yellow/orange diamonds mark the original's entries/exits
+// and the table (top right) counts same-day matches.
+
+strategy("TF Breakout (Inspired Traders rebuild)", shorttitle="TF Breakout", overlay=true,
+     initial_capital=1000000, default_qty_type=strategy.fixed, default_qty_value=1,
+     commission_type=strategy.commission.percent, commission_value=0, pyramiding=1)
+
+// ───── Inputs ─────
+grpE = "Entry"
+brkLen      = input.int(39, "Breakout: close above highest close of previous N bars", minval=2, group=grpE)
+useEmaFilt  = input.bool(true, "Also require close above trend MA", group=grpE)
+trendType   = input.string("SMA", "Trend MA type", options=["SMA", "EMA"], group=grpE)
+trendLen    = input.int(50, "Trend MA length", minval=1, group=grpE)
+cooldown    = input.int(9, "Bars to wait after an exit before re-entering", minval=0, group=grpE)
+
+grpX = "Exit"
+exitMode = input.string("Lowest close (N)", "Trend exit",
+     options=["Lowest close (N)", "Lowest low (N)", "Close below EMA", "Close below SMA", "None"], group=grpX)
+exitLen  = input.int(19, "Trend exit length (previous N bars)", minval=2, group=grpX)
+tpPct    = input.float(100.0, "Take profit %", minval=0.1, step=1, group=grpX)
+useStop  = input.bool(false, "Place in-market stop (original did not)", group=grpX)
+slPct    = input.float(20.0, "Stop loss %", minval=0.1, step=1, group=grpX)
+
+grpZ = "Sizing"
+acctEquity = input.float(10000, "Account Equity", minval=1, group=grpZ)
+riskPct    = input.float(5, "Risk Per Trade %", minval=0.1, step=0.5, group=grpZ)
+
+grpD = "Backtest range"
+useRange = input.bool(true, "Limit to the original's range", group=grpD)
+startT   = input.time(timestamp("17 Aug 2017 00:00 +0000"), "Start", group=grpD)
+endT     = input.time(timestamp("17 May 2023 00:00 +0000"), "End", group=grpD)
+
+showCheck = input.bool(true, "Show match check vs original BTC trades", group="Calibration")
+showExitLine = input.bool(true, "Show trend exit level", group="Display")
+
+// ───── Calculations ─────
+trendEma = trendType == "SMA" ? ta.sma(close, trendLen) : ta.ema(close, trendLen)
+hiClose  = ta.highest(close, brkLen)[1]
+loClose  = ta.lowest(close, exitLen)[1]
+loLow    = ta.lowest(low, exitLen)[1]
+exEma    = ta.ema(close, exitLen)
+exSma    = ta.sma(close, exitLen)
+
+exitLevel = switch exitMode
+    "Lowest close (N)" => loClose
+    "Lowest low (N)"   => loLow
+    "Close below EMA"  => exEma
+    "Close below SMA"  => exSma
+    => na
+
+inRange = not useRange or (time >= startT and time <= endT)
+
+entered = strategy.position_size > 0 and nz(strategy.position_size[1]) == 0
+exited  = strategy.position_size == 0 and nz(strategy.position_size[1]) > 0
+
+var int lastExitBar = na
+if exited
+    lastExitBar := bar_index
+
+flat   = strategy.position_size == 0
+coolOk = na(lastExitBar) or bar_index - lastExitBar >= cooldown
+
+longSig   = inRange and flat and coolOk and close > hiClose and (not useEmaFilt or close > trendEma)
+trendExit = not na(exitLevel) and close < exitLevel
+
+// ───── Orders ─────
+if strategy.position_size > 0 and trendExit
+    strategy.close("Long", comment="Exit")
+    alert("TF Breakout: Exit long on " + syminfo.ticker, alert.freq_once_per_bar_close)
+
+if longSig
+    strategy.entry("Long", strategy.long, qty=acctEquity * riskPct / 100 / close, comment="Enter Long")
+    alert("TF Breakout: Enter Long on " + syminfo.ticker, alert.freq_once_per_bar_close)
+
+entryPx = strategy.position_avg_price
+longTP  = entryPx * (1 + tpPct / 100)
+longSL  = entryPx * (1 - slPct / 100)
+
+if strategy.position_size > 0
+    strategy.exit("TP/SL", from_entry="Long", limit=longTP, stop=useStop ? longSL : na,
+         comment_profit="Take Profit Target", comment_loss="Stop")
+
+// ───── Plots (original colours: green = entry, red = stop, blue = take profit) ─────
+inLong = strategy.position_size > 0
+plot(useEmaFilt ? trendEma : na, "Trend MA", color=color.new(color.gray, 30))
+plot(showExitLine ? exitLevel : na, "Trend exit level", color=color.new(color.orange, 40))
+plot(inLong ? entryPx : na, "Entry", color=color.new(color.green, 0), style=plot.style_linebr)
+plot(inLong ? longTP : na, "Take Profit Target", color=color.new(color.blue, 0), style=plot.style_linebr)
+plot(inLong ? longSL : na, "Stop (20%)", color=color.new(color.red, 0), style=plot.style_linebr)
+
+// ───── Calibration against the original's 21 BTC trades (fill dates) ─────
+var entryDates = array.from(
+     timestamp("UTC", 2017, 10, 12, 0, 0), timestamp("UTC", 2017, 12, 7, 0, 0),
+     timestamp("UTC", 2018, 4, 24, 0, 0),  timestamp("UTC", 2018, 7, 20, 0, 0),
+     timestamp("UTC", 2019, 2, 19, 0, 0),  timestamp("UTC", 2019, 5, 27, 0, 0),
+     timestamp("UTC", 2019, 6, 21, 0, 0),  timestamp("UTC", 2020, 1, 7, 0, 0),
+     timestamp("UTC", 2020, 4, 24, 0, 0),  timestamp("UTC", 2020, 7, 26, 0, 0),
+     timestamp("UTC", 2020, 10, 13, 0, 0), timestamp("UTC", 2020, 12, 27, 0, 0),
+     timestamp("UTC", 2021, 2, 9, 0, 0),   timestamp("UTC", 2021, 7, 28, 0, 0),
+     timestamp("UTC", 2021, 10, 7, 0, 0),  timestamp("UTC", 2022, 2, 16, 0, 0),
+     timestamp("UTC", 2022, 7, 29, 0, 0),  timestamp("UTC", 2022, 10, 27, 0, 0),
+     timestamp("UTC", 2023, 1, 12, 0, 0),  timestamp("UTC", 2023, 2, 21, 0, 0),
+     timestamp("UTC", 2023, 3, 18, 0, 0))
+var exitDates = array.from(
+     timestamp("UTC", 2017, 11, 27, 0, 0), timestamp("UTC", 2017, 12, 23, 0, 0),
+     timestamp("UTC", 2018, 5, 12, 0, 0),  timestamp("UTC", 2018, 8, 7, 0, 0),
+     timestamp("UTC", 2019, 5, 13, 0, 0),  timestamp("UTC", 2019, 6, 10, 0, 0),
+     timestamp("UTC", 2019, 7, 15, 0, 0),  timestamp("UTC", 2020, 2, 26, 0, 0),
+     timestamp("UTC", 2020, 6, 26, 0, 0),  timestamp("UTC", 2020, 8, 26, 0, 0),
+     timestamp("UTC", 2020, 12, 17, 0, 0), timestamp("UTC", 2021, 1, 22, 0, 0),
+     timestamp("UTC", 2021, 4, 20, 0, 0),  timestamp("UTC", 2021, 9, 9, 0, 0),
+     timestamp("UTC", 2021, 11, 17, 0, 0), timestamp("UTC", 2022, 4, 11, 0, 0),
+     timestamp("UTC", 2022, 8, 20, 0, 0),  timestamp("UTC", 2022, 11, 9, 0, 0),
+     timestamp("UTC", 2023, 2, 10, 0, 0),  timestamp("UTC", 2023, 3, 8, 0, 0),
+     timestamp("UTC", 2023, 4, 22, 0, 0))
+
+isOrigEntry = array.includes(entryDates, time)
+isOrigExit  = array.includes(exitDates, time)
+
+var int myTrades = 0
+var int entHits  = 0
+var int exHits   = 0
+if entered and inRange
+    myTrades += 1
+    if isOrigEntry
+        entHits += 1
+if exited and isOrigExit
+    exHits += 1
+
+plotshape(showCheck and isOrigEntry, "Original entry", shape.diamond, location.belowbar, color.yellow, size=size.tiny)
+plotshape(showCheck and isOrigExit,  "Original exit",  shape.diamond, location.abovebar, color.orange, size=size.tiny)
+
+var table t = table.new(position.top_right, 2, 4, bgcolor=color.new(color.black, 15), border_width=1)
+if showCheck and barstate.islast
+    table.cell(t, 0, 0, "Original BTC trades", text_color=color.white)
+    table.cell(t, 1, 0, "21", text_color=color.white)
+    table.cell(t, 0, 1, "Your trades in range", text_color=color.white)
+    table.cell(t, 1, 1, str.tostring(myTrades), text_color=color.white)
+    table.cell(t, 0, 2, "Entries on same day", text_color=color.white)
+    table.cell(t, 1, 2, str.tostring(entHits) + " / 21", text_color=entHits >= 18 ? color.lime : color.yellow)
+    table.cell(t, 0, 3, "Exits on same day", text_color=color.white)
+    table.cell(t, 1, 3, str.tostring(exHits) + " / 21", text_color=exHits >= 18 ? color.lime : color.yellow)
