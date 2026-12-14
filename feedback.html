@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taurian Trader · Feedback</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b19'/%3E%3Cpath d='M5 8c2 4 5 6 8 6h6c3 0 6-2 8-6-1 5-3 8-6 9l-1 6c-1 2-2 3-4 3s-3-1-4-3l-1-6c-3-1-5-4-6-9z' fill='%238b5cf6'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0b0b19; --panel:#18182e; --panel2:#1f1f3a; --line:#2b2b4d; --text:#ecebfa; --muted:#9d99c2; --purple:#8b5cf6; --purple-soft:#2a1f52; --cyan:#22d3ee; --green:#34e8ac; --red:#ff4785; --gold:#ffd166; }
+  * { box-sizing: border-box; }
+  body { margin:0; background: radial-gradient(1200px 600px at 10% -10%, #1a1240 0%, transparent 60%), var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; min-height:100vh; }
+  header { position:sticky; top:0; z-index:5; background:rgba(11,11,25,.92); backdrop-filter: blur(6px); border-bottom:1px solid var(--line); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  h1 { font-size:18px; margin:0 8px 0 0; display:flex; align-items:center; gap:8px; letter-spacing:.04em; font-weight:800; }
+  h1 .accent { color:var(--purple); text-shadow: 0 0 12px rgba(139,92,246,.6); }
+  .tag { font-size:12px; font-weight:700; color:var(--cyan); border:1px solid rgba(34,211,238,.5); border-radius:999px; padding:2px 10px; letter-spacing:.06em; }
+  button, .btn { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px 11px; cursor:pointer; }
+  button:hover { border-color:var(--purple); }
+  button.danger { border-color:var(--red); color:var(--red); }
+  .chip { padding:4px 10px; border-radius:999px; font-size:12px; }
+  a { color:var(--cyan); }
+  main { padding:12px; display:grid; gap:12px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 1200px) { main.split { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; overflow-x:auto; min-width:0; }
+  .group-title { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:700; }
+  .stats { display:grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap:8px; }
+  .stat { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .stat .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  .stat .val { font-size:22px; font-weight:800; }
+  .pos { color:var(--green); } .neg { color:var(--red); } .gold { color:var(--gold); } .cyan { color:var(--cyan); } .muted { color:var(--muted); } .small { font-size:12px; }
+  .long { color:var(--green); } .short { color:var(--red); }
+  .filters { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  input, select { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:5px 7px; }
+  input:focus, select:focus { outline:none; border-color:var(--purple); }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; text-transform:uppercase; font-size:11px; letter-spacing:.04em; }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  tr.pick { cursor:pointer; } tr.pick:hover td { background:rgba(139,92,246,.08); } tr.sel td { background:var(--purple-soft); }
+  .bars .row { display:grid; grid-template-columns: minmax(160px, 2.2fr) 3fr 36px; gap:8px; align-items:center; font-size:12px; margin:3px 0; }
+  .bar { height:10px; border-radius:5px; background:linear-gradient(90deg, #9b6dff, var(--purple)); }
+  .cols { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+  .note { font-size:12px; color:var(--muted); }
+  .t-valid { color:var(--green); } .t-borderline { color:var(--gold); } .t-incorrect { color:var(--red); }
+  .fb-tag { display:inline-block; border:1px solid var(--purple); border-radius:6px; padding:0 4px; font-size:11px; margin:1px 1px; }
+  .scroll { max-height:520px; overflow:auto; }
+  ul.checks { margin:2px 0 6px; padding-left:18px; } .pass { color:var(--green); } .fail { color:var(--red); }
+  ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-thumb { background:#2e2a55; border-radius:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>
+    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
+    <span>TAURIAN <span class="accent">TRADER</span></span><span class="tag">FEEDBACK</span>
+  </h1>
+  <a href="index.html" class="small">← Scanner</a>
+  <a href="backtest.html" class="small">Backtest →</a>
+  <span class="small muted" id="storage"></span>
+</header>
+<main id="main">
+  <section id="left">
+    <div class="panel">
+      <div class="filters" style="margin-bottom:8px">
+        <input id="fSym" type="search" placeholder="Symbol" size="10">
+        <select id="fTf"><option value="">All timeframes</option></select>
+        <select id="fType"><option value="">All assessments</option></select>
+        <select id="fCode"><option value="">Any code</option></select>
+        <select id="fVer"><option value="">All versions</option></select>
+        <label class="small">From <input id="fFrom" type="date"></label>
+        <label class="small">To <input id="fTo" type="date"></label>
+        <button id="fClear" class="chip">Clear</button>
+      </div>
+      <div class="filters">
+        <button id="expAll" title="Everything, with candles — your full backup">Export full backup (JSON)</button>
+        <button id="expJson">Export filtered (JSON)</button>
+        <button id="expCsv">Export filtered summary (CSV)</button>
+        <label class="btn small">Import backup <input id="imp" type="file" accept=".json,application/json" hidden></label>
+        <span id="msg" class="small" role="status"></span>
+      </div>
+    </div>
+    <div id="dash"></div>
+  </section>
+  <section id="right" hidden></section>
+</main>
+<script src="feedback.js"></script>
+<script src="feedback-page.js"></script>
+</body>
+</html>

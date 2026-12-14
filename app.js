@@ -8,6 +8,7 @@
   const CONCURRENCY = 8;
   const CHART_TF = [["30m", "30"], ["1H", "60"], ["2H", "120"], ["3H", "180"], ["4H", "240"], ["6H", "360"], ["8H", "480"], ["12H", "720"], ["16H", "960"], ["Daily", "D"], ["2D", "2D"], ["Weekly", "W"]];
   const $ = (id) => document.getElementById(id);
+  const APP_VERSION = (document.getElementById("appVersion")?.textContent || "").trim() || "unknown";
 
   // ---------- Saved state ----------
   function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
@@ -98,7 +99,7 @@
           G.markAgainst(all);
           for (const r of all) {
             if (r.trending) trending[r.direction]++;
-            if (r.alert) { r.turnover = m.turnover; r.tick = m.tick; results.push(r); keep = true; }
+            if (r.alert) { r.turnover = m.turnover; r.tick = m.tick; r.dataNow = raw.now; results.push(r); keep = true; }
           }
           if (keep) state.rawCache.set(m.symbol, raw);
         } catch (e) { if (!ctl.signal.aborted) errors.push(`${m.symbol}: ${e.message}`); }
@@ -363,9 +364,20 @@
       ${a.bonuses ? `<h3 class="group-title">Bonus factors</h3>
       <ul class="small">${Object.entries(a.bonuses).map(([k, v]) => `<li class="${v.met ? "bonus-on" : "bonus-off"}">${v.met ? "✓" : "–"} ${BONUS_NAMES[k]} <span class="muted">${esc(v.detail)}</span></li>`).join("")}</ul>` : ""}
       <div class="toolbar"><button id="exportBtn">Export candles</button><span class="small muted">Saves the exact candles behind this result, for tuning.</span></div>
+      ${a.alert && window.TaurianFeedback ? `<div id="fbPanel" class="fb-panel"></div>` : ""}
       <p class="note">Alerts are rule checks for you to review, not predictions. Watch the close and judge the cradle candle yourself.</p>`;
     $("detail").querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", () => { sel.idx = +b.dataset.i; state.saved.chart.tf = sel.alerts[sel.idx].entry; save(); renderDetail(); renderChart(); }));
     $("exportBtn").addEventListener("click", () => exportCandles(a));
+    // v0.8 (owner, 15 Dec): Manual Assessment — feedback module only, never changes the scanner's rules
+    if (a.alert && window.TaurianFeedback) {
+      const p = G.PRESETS.find((x) => x.entry === a.entry);
+      window.TaurianFeedback.mountPanel($("fbPanel"), a, {
+        getRaw: () => state.rawCache.get(a.symbol), scanAt: sel.checked ? a.dataNow : state.saved.scan?.at,
+        refetch: (end) => fetchNative(a.symbol, G.nativeNeeds([p.entry, p.backup, p.context]), undefined, `&end=${Math.floor(end)}`),
+        version: APP_VERSION, tick: a.tick, qualityScore: a.persist ? +G.qualityScore(a).toFixed(2) : null, checkedByHand: !!sel.checked,
+        settings: { CFG: G.CFG, LIQ: G.LIQ, enabledTimeframes: state.saved.enabled, preset: p },
+      });
+    }
     $("detail").scrollTop = 0;
   }
 
@@ -393,6 +405,8 @@
       const ivs = G.nativeNeeds([p.entry, p.backup, p.context]);
       const raw = await fetchNative(sym, ivs, undefined);
       const r = G.evaluate(sym, p, { now: raw.now, native: parseAll(raw.rows, raw.now) });
+      r.dataNow = raw.now;
+      try { const ins = await bybit(`instruments-info?category=linear&symbol=${sym}`); r.tick = +ins.result.list[0].priceFilter.tickSize; } catch { /* tick unknown: order left out */ }
       state.rawCache.set(sym, raw);
       if (r.bonuses) {
         try { const lr = await fetchNative(sym, G.nativeNeeds(p.lower), undefined, `&start=${r.live.t}`); r.bonuses.buildUp = G.evaluateBuildUp(r, p, parseAll(lr.rows, lr.now), lr.now); }

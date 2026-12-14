@@ -84,6 +84,22 @@
   .err { color:var(--gold); }
   a { color:var(--cyan); }
   ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-thumb { background:#2e2a55; border-radius:8px; } ::-webkit-scrollbar-track { background:transparent; }
+  /* v0.8 Manual Assessment (feedback.js) */
+  .fb-panel { margin-top:12px; padding:10px; border:1px solid var(--line); border-radius:10px; background:rgba(139,92,246,.06); }
+  .fb-types { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  .fb-types .chip { font-size:13px; padding:6px 10px; }
+  .fb-types .fb-valid[aria-pressed="true"] { background:rgba(52,232,172,.14); border-color:var(--green); color:var(--green); }
+  .fb-types .fb-border[aria-pressed="true"] { background:rgba(255,209,102,.14); border-color:var(--gold); color:var(--gold); }
+  .fb-types .fb-wrong[aria-pressed="true"] { background:rgba(255,71,133,.14); border-color:var(--red); color:var(--red); }
+  .fb-codes { max-height:320px; overflow:auto; margin-bottom:8px; padding-right:4px; }
+  .fb-search { width:100%; margin-bottom:6px; font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+  .fb-search:focus, .fb-notes:focus { outline:none; border-color:var(--purple); }
+  .fb-cat summary { cursor:pointer; font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; padding:4px 0; }
+  .fb-count { background:var(--purple); color:#fff; border-radius:999px; padding:0 6px; font-size:11px; margin-left:4px; }
+  .fb-code { display:flex; gap:6px; align-items:baseline; font-size:12px; padding:2px 0 2px 4px; cursor:pointer; }
+  .fb-code input { accent-color: var(--purple); }
+  .fb-tag { display:inline-block; border:1px solid var(--purple); border-radius:6px; padding:0 4px; font-size:11px; margin:1px 0; }
+  .fb-notes { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; font:inherit; font-size:13px; padding:6px; }
 </style>
 </head>
 <body>
@@ -91,7 +107,7 @@
   <h1>
     <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
     <span>TAURIAN <span class="accent">TRADER</span></span>
-    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.7.3</span>
+    <span class="small muted" id="appVersion" style="font-weight:400;letter-spacing:0">v0.8.0</span>
   </h1>
   <div class="tfs" id="stratSwitch" aria-label="Strategy to scan">
     <button class="chip" data-strat="cradle" title="Cradle pullbacks on your chosen timeframes">Cradle</button>
@@ -101,6 +117,7 @@
   <button id="stopBtn" hidden>Stop</button>
   <div class="tfs" id="tfToggles" aria-label="Entry timeframes to scan"></div>
   <a href="backtest.html" id="btLink" class="small" title="Test the strategy on past candles (separate page; doesn't change the scanner)">Backtest →</a>
+  <a href="feedback.html" id="fbLink" class="small" title="Your Manual Assessments of Cradle alerts: stats, history and exports">Feedback →</a>
   <span id="progress"></span>
 </header>
 <main>
@@ -147,6 +164,7 @@
 </main>
 <script src="https://s3.tradingview.com/tv.js"></script>
 <script src="engine.js"></script>
+<script src="feedback.js"></script>
 <script src="trend.js"></script>
 <script src="trendchart.js"></script>
 <script src="app.js"></script>
