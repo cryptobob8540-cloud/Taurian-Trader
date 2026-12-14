@@ -20,7 +20,8 @@
     smaLen: 50,
     exitLen: 19,     // previous closes the close must fall below
     cooldown: 9,     // days after an exit fills before a new entry signal counts
-    tpPct: 100,
+    tpPct: 100,      // null/0 = no take profit (v0.7.2 option): ride until the 20-day closing low
+    minHistory: 365, // scanner filter: days of daily history a coin needs (v0.7.2)
     refStopPct: 20,  // drawn only, never placed (matches the original)
     watchPct: 5,     // "near a breakout": last close within this % of the breakout level
   };
@@ -45,7 +46,7 @@
       const b = closedBars[i];
       if (pendExit && pos) { closeTrade(i, b.o, "Exit (20-day closing low)"); }
       pendExit = false;
-      if (pendEntry && !pos) { pos = { entryIdx: i, entryT: b.t, entry: b.o, tp: b.o * (1 + cfg.tpPct / 100) }; }
+      if (pendEntry && !pos) { pos = { entryIdx: i, entryT: b.t, entry: b.o, tp: cfg.tpPct ? b.o * (1 + cfg.tpPct / 100) : Infinity }; }
       pendEntry = false;
       if (pos && i > pos.entryIdx) {
         if (b.o >= pos.tp) closeTrade(i, b.o, "Take profit (+100%)");
@@ -74,7 +75,7 @@
   // Scanner view for one symbol. bars: parsed daily candles (closed + the forming one).
   function evaluate(symbol, bars, cfg = CFG) {
     const closed = bars.filter((b) => b.closed), live = bars.find((b) => !b.closed) || null;
-    const res = { symbol, strategy: "trend", entry: "Daily", direction: "Long", checks: [], status: "None", alert: false };
+    const res = { symbol, strategy: "trend", entry: "Daily", direction: "Long", checks: [], status: "None", alert: false, historyDays: closed.length, tpOn: !!cfg.tpPct };
     if (closed.length < Math.max(cfg.breakoutLen, cfg.smaLen) + 1) { res.reason = `Needs ${Math.max(cfg.breakoutLen, cfg.smaLen) + 1}+ daily candles (has ${closed.length})`; return res; }
     const r = replay(closed, cfg), last = closed[closed.length - 1];
     const price = live ? live.c : last.c;
@@ -91,7 +92,7 @@
     if (r.pendEntry) {
       res.status = "Entry"; res.alert = true;
       res.statusDetail = "Daily close made a new 40-day closing high above the 50-day SMA. Original rule: buy at the next daily open.";
-      res.plan = { entry: last.c, tp: last.c * (1 + cfg.tpPct / 100), refStop: last.c * (1 - cfg.refStopPct / 100), note: "Entry price is the next open; levels shown from today's close." };
+      res.plan = { entry: last.c, tp: cfg.tpPct ? last.c * (1 + cfg.tpPct / 100) : null, refStop: last.c * (1 - cfg.refStopPct / 100), note: "Entry price is the next open; levels shown from today's close." };
     } else if (r.pos && r.pendExit) {
       res.status = "Exit"; res.alert = true;
       res.statusDetail = "Daily close fell to a new 20-day closing low. Original rule: sell at the next daily open.";
@@ -123,7 +124,7 @@
     const D = "Daily";
     if (r.pos && !r.pendEntry) {
       res.checks.push({ tf: D, name: "Still above the 20-day closing low", pass: !r.pendExit, detail: `close ${fmt(last.c)} vs lowest of previous ${cfg.exitLen} closes ${fmt(exitLvlToday)}` });
-      res.checks.push({ tf: D, name: "Take profit not yet hit", pass: true, detail: `TP ${fmt(r.pos.tp)} (+${cfg.tpPct}%)` });
+      if (cfg.tpPct) res.checks.push({ tf: D, name: "Take profit not yet hit", pass: true, detail: `TP ${fmt(r.pos.tp)} (+${cfg.tpPct}%)` });
     } else {
       res.checks.push({ tf: D, name: "40-day closing high", pass: last.c > brkLvlToday, detail: `close ${fmt(last.c)} vs highest of previous ${cfg.breakoutLen} closes ${fmt(brkLvlToday)}` });
       res.checks.push({ tf: D, name: "Above the 50-day SMA", pass: last.c > r.sma, detail: `SMA ${fmt(r.sma)}` });

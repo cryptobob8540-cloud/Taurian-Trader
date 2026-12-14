@@ -45,6 +45,16 @@ t("BTC calibration: no stop — Feb 2022 trade survives the >20% dip and exits 2
 });
 t("BTC calibration: 22 trades (one extra in Oct 2018 where the breakout won by 25 cents)", () => eq(r.trades.length, 22));
 
+t("Take profit off: Oct 2020 trade rides past the +100% level and exits on the 20-day low", () => {
+  const r2 = T.replay(upTo, { ...T.CFG, tpPct: null });
+  ok(!r2.trades.some((x) => x.why.startsWith("Take profit")), "no TP exits");
+  const x = r2.trades.find((y) => y.entryT === day("2020-10-13"));
+  ok(x && x.ret > 1 && x.exitT > day("2020-12-17"), JSON.stringify(x));
+});
+t("Coins report their days of daily history (for the 1 year+ filter)", () => {
+  eq(T.evaluate("BTCUSDT", upTo.slice(-400)).historyDays, 400);
+});
+
 // Synthetic: flat base, then a breakout.
 function series(closes, { live = true } = {}) {
   const out = []; let prev = closes[0];

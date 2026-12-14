@@ -32,6 +32,7 @@ grpX = "Exit"
 exitMode = input.string("Lowest close (N)", "Trend exit",
      options=["Lowest close (N)", "Lowest low (N)", "Close below EMA", "Close below SMA", "None"], group=grpX)
 exitLen  = input.int(19, "Trend exit length (previous N bars)", minval=2, group=grpX)
+useTP    = input.bool(true, "Use take profit (original: on)", group=grpX, tooltip="Off = no take profit: ride the trend until the 20-day closing-low exit. On BTC 2017-2026 this roughly doubled the result.")
 tpPct    = input.float(100.0, "Take profit %", minval=0.1, step=1, group=grpX)
 useStop  = input.bool(false, "Place in-market stop (original did not)", group=grpX)
 slPct    = input.float(20.0, "Stop loss %", minval=0.1, step=1, group=grpX)
@@ -41,7 +42,7 @@ acctEquity = input.float(10000, "Account Equity", minval=1, group=grpZ)
 riskPct    = input.float(5, "Risk Per Trade %", minval=0.1, step=0.5, group=grpZ)
 
 grpD = "Backtest range"
-useRange = input.bool(true, "Limit to the original's range", group=grpD)
+useRange = input.bool(false, "Limit to the original's range (Aug 2017 - May 2023)", group=grpD, tooltip="Tick this on BTC to compare with the original's 21 trades. Leave it off for other markets.")
 startT   = input.time(timestamp("17 Aug 2017 00:00 +0000"), "Start", group=grpD)
 endT     = input.time(timestamp("17 May 2023 00:00 +0000"), "End", group=grpD)
 
@@ -91,8 +92,8 @@ entryPx = strategy.position_avg_price
 longTP  = entryPx * (1 + tpPct / 100)
 longSL  = entryPx * (1 - slPct / 100)
 
-if strategy.position_size > 0
-    strategy.exit("TP/SL", from_entry="Long", limit=longTP, stop=useStop ? longSL : na,
+if strategy.position_size > 0 and (useTP or useStop)
+    strategy.exit("TP/SL", from_entry="Long", limit=useTP ? longTP : na, stop=useStop ? longSL : na,
          comment_profit="Take Profit Target", comment_loss="Stop")
 
 // ───── Plots (original colours: green = entry, red = stop, blue = take profit) ─────
@@ -100,7 +101,7 @@ inLong = strategy.position_size > 0
 plot(useEmaFilt ? trendEma : na, "Trend MA", color=color.new(color.gray, 30))
 plot(showExitLine ? exitLevel : na, "Trend exit level", color=color.new(color.orange, 40))
 plot(inLong ? entryPx : na, "Entry", color=color.new(color.green, 0), style=plot.style_linebr)
-plot(inLong ? longTP : na, "Take Profit Target", color=color.new(color.blue, 0), style=plot.style_linebr)
+plot(inLong and useTP ? longTP : na, "Take Profit Target", color=color.new(color.blue, 0), style=plot.style_linebr)
 plot(inLong ? longSL : na, "Stop (20%)", color=color.new(color.red, 0), style=plot.style_linebr)
 
 // ───── Calibration against the original's 21 BTC trades (fill dates) ─────
@@ -149,7 +150,7 @@ var table t = table.new(position.top_right, 2, 4, bgcolor=color.new(color.black,
 if showCheck and barstate.islast
     table.cell(t, 0, 0, "Original BTC trades", text_color=color.white)
     table.cell(t, 1, 0, "21", text_color=color.white)
-    table.cell(t, 0, 1, "Your trades in range", text_color=color.white)
+    table.cell(t, 0, 1, "Your trades", text_color=color.white)
     table.cell(t, 1, 1, str.tostring(myTrades), text_color=color.white)
     table.cell(t, 0, 2, "Entries on same day", text_color=color.white)
     table.cell(t, 1, 2, str.tostring(entHits) + " / 21", text_color=entHits >= 18 ? color.lime : color.yellow)

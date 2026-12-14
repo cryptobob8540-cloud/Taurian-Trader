@@ -19,6 +19,9 @@
   state.saved.showAll ??= false;
   state.saved.strategy ??= "cradle";
   const isTrend = () => state.saved.strategy === "trend";
+  // v0.7.2 (owner, 14 Dec): take profit on/off, and quality filters (1 year+ of daily history, minimum 24h turnover).
+  state.saved.trendOpts = { tp: true, minHistory: true, minTurnover: 10e6, ...(state.saved.trendOpts || {}) };
+  const trendCfg = () => ({ ...window.GPTrend.CFG, tpPct: state.saved.trendOpts.tp ? 100 : null });
   // v0.3: switch the 15m on once for people who already had saved timeframes (owner, 3 Dec). After that it's their choice.
   if (!state.saved.v03) { if (!state.saved.enabled.includes("15m")) state.saved.enabled.unshift("15m"); state.saved.v03 = true; save(); }
 
@@ -160,7 +163,7 @@
       await pool(markets, async (m) => {
         try {
           const { raw, bars } = await fetchDaily(m.symbol, ctl.signal);
-          const r = T.evaluate(m.symbol, bars);
+          const r = T.evaluate(m.symbol, bars, trendCfg());
           if (r.status !== "None") { r.turnover = m.turnover; results.push(r); state.rawCache.set(m.symbol, raw); }
         } catch (e) { if (!ctl.signal.aborted) errors.push(`${m.symbol}: ${e.message}`); }
       }, ctl.signal, (n) => { $("progress").textContent = `Checked ${n} of ${markets.length} · ${results.filter((r) => r.alert).length} signals`; });
@@ -173,18 +176,34 @@
       const seen = new Set(results.map((r) => r.symbol));
       merged = results.concat(prev.results.filter((a) => !seen.has(a.symbol)).map((a) => ({ ...a, stale: true })));
     }
-    if (markets.length || merged.length) { state.saved.trendScan = { at: Date.now(), complete: completed, checked: markets.length, results: merged, errors: errors.slice(0, 200) }; save(); }
+    if (markets.length || merged.length) { state.saved.trendScan = { at: Date.now(), complete: completed, checked: markets.length, tp: state.saved.trendOpts.tp, results: merged, errors: errors.slice(0, 200) }; save(); }
     state.running = false; uiRunning(false);
     if (completed) $("progress").textContent = `Done · ${new Date().toLocaleTimeString()}`;
     else if (ctl.signal.aborted) $("progress").textContent = "Stopped — partial results kept, earlier results preserved.";
     render();
   }
   const TREND_GROUPS = [["Entry", "Enter long at next open", "gold"], ["Exit", "Exit at next open", ""], ["In trade", "In a trade (system position)", ""], ["Watch", "Watch: within 5% of a breakout", ""]];
-  function trendGroups(s) { const g = {}; for (const [k] of TREND_GROUPS) g[k] = []; for (const r of [...s.results].sort(T.sortResults)) if (g[r.status]) g[r.status].push(r); return g; }
+  // Quality filters apply to the list without a rescan.
+  function passesFilters(r) { const o = state.saved.trendOpts; return (!o.minHistory || (r.historyDays || 0) >= T.CFG.minHistory) && (r.turnover || 0) >= o.minTurnover; }
+  function trendGroups(s) { const g = {}; for (const [k] of TREND_GROUPS) g[k] = []; for (const r of [...s.results].sort(T.sortResults)) if (g[r.status] && passesFilters(r)) g[r.status].push(r); return g; }
+  function renderTrendOpts() {
+    const o = state.saved.trendOpts, s = state.saved.trendScan;
+    const TURN = [[0, "Any"], [5e6, "$5m+"], [10e6, "$10m+"], [20e6, "$20m+"], [50e6, "$50m+"], [100e6, "$100m+"]];
+    $("trendOpts").innerHTML = `<span class="small muted">Rules:</span>
+      <button class="chip" id="optTp" aria-pressed="${o.tp}" title="On = original rules (+100% limit order). Off = no take profit: ride until the 20-day closing low. Rescan after changing.">Take profit +100%</button>
+      <span class="small muted" style="margin-left:6px">Filters:</span>
+      <button class="chip" id="optHist" aria-pressed="${o.minHistory}" title="Hide coins with less than a year of daily candles on Bybit">1 year+ history</button>
+      <select id="optTurn" aria-label="Minimum 24h turnover" title="Hide coins below this 24h turnover">${TURN.map(([v, n]) => `<option value="${v}" ${v === o.minTurnover ? "selected" : ""}>${n} turnover</option>`).join("")}</select>
+      ${s && s.tp !== undefined && s.tp !== o.tp ? `<span class="small err">Rescan to apply the take-profit change</span>` : ""}`;
+    $("optTp").addEventListener("click", () => { o.tp = !o.tp; save(); renderTrendOpts(); });
+    $("optHist").addEventListener("click", () => { o.minHistory = !o.minHistory; save(); render(); });
+    $("optTurn").addEventListener("change", (e) => { o.minTurnover = +e.target.value; save(); render(); });
+  }
   function trendBadge(st) { const c = st === "Entry" ? "b-entry" : st === "Exit" ? "b-exit" : st === "In trade" ? "b-zone" : st === "Watch" ? "b-appr" : "b-off"; return `<span class="badge ${c}">${esc(st)}</span>`; }
   const fp = (x) => (Number.isFinite(x) ? T.fmt(x) : "–");
   const pctS = (x) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}%`;
   function renderTrend() {
+    renderTrendOpts();
     const s = state.saved.trendScan;
     if (!s) { $("stats").hidden = true; $("summary").innerHTML = "Trend Following: press Scan market to check every Bybit USDT perp on the daily chart."; $("errors").innerHTML = ""; $("list").innerHTML = ""; return; }
     const g = trendGroups(s);
@@ -198,12 +217,14 @@
     $("errors").innerHTML = s.errors.length ? `<details><summary>${s.errors.length} symbols couldn't be checked</summary>${s.errors.map(esc).join("<br>")}</details>` : "";
     const shown = state.saved.showAll ? TREND_GROUPS : TREND_GROUPS.slice(0, 2);
     let html = "";
+    const filtered = s.results.filter((r) => g[r.status] && !passesFilters(r)).length;
+    if (filtered) html += `<div class="note">${filtered} coin(s) hidden by the filters (history / turnover).</div>`;
     if (!state.saved.showAll) { const hid = g["In trade"].length + g.Watch.length; if (hid) html += `<div class="note">${hid} in-trade and watch coins hidden. Switch to "Everything" to see them.</div>`; }
     for (const [k, title, cls] of shown) {
       html += `<div class="group-title ${cls}">${title} · ${g[k].length}</div>`;
       if (!g[k].length) html += `<div class="muted small">None this scan.</div>`;
       for (const r of g[k]) {
-        const line = k === "Entry" ? `Close ${fp(r.close)} · TP ${fp(r.plan?.tp)} · 20-day exit ${fp(r.exitLevel)}`
+        const line = k === "Entry" ? `Close ${fp(r.close)} · ${r.plan?.tp ? `TP ${fp(r.plan.tp)}` : "no TP"} · 20-day exit ${fp(r.exitLevel)}`
           : k === "Watch" ? `Close ${fp(r.close)} · breakout above ${fp(r.breakoutLevel)}`
           : r.trade ? `In ${r.trade.days}d · <span class="${r.trade.gain >= 0 ? "long" : "short"}">${pctS(r.trade.gain)}</span> · exit below ${fp(r.exitLevel)}` : "";
         html += `<button class="row panel ${state.selected?.symbol === r.symbol ? "active" : ""}" data-sym="${esc(r.symbol)}">
@@ -224,19 +245,19 @@
     const tradeRows = (a.recentTrades || []).map((x) => `<li>${T.dateStr(x.entryT)} → ${T.dateStr(x.exitT)} · ${fp(x.entry)} → ${fp(x.exit)} · <span class="${x.ret >= 0 ? "pass" : "fail"}">${pctS(x.ret)}</span> <span class="muted">(${esc(x.why)}, ${x.days}d)</span></li>`).join("");
     $("detail").innerHTML = `
       <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="long">Long</span> · Trend following${state.selected.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
-      <div class="small muted">Daily chart · 40-day closing-high breakout · 20-day closing-low exit · +100% take profit${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
+      <div class="small muted">Daily chart · 40-day closing-high breakout · 20-day closing-low exit · ${a.tpOn === false ? "no take profit" : "+100% take profit"} · ${a.historyDays || "?"} days of history${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
       <p>${trendBadge(a.status)} ${esc(a.statusDetail || a.reason || "No signal on the latest daily close.")}</p>
       ${a.preview ? `<p class="err small">⏳ ${esc(a.preview)}</p>` : ""}
       ${a.nextClose ? `<p class="small">Next daily close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
       ${a.plan ? `<h3 class="group-title">Plan (original's rules)</h3><ul class="small">
         <li>Entry: market buy at the next daily open (≈ ${fp(a.plan.entry)})</li>
-        <li>Take profit: limit order at +100% ≈ <b>${fp(a.plan.tp)}</b> (always placed in the original)</li>
+        ${a.plan.tp ? `<li>Take profit: limit order at +100% ≈ <b>${fp(a.plan.tp)}</b> (always placed in the original)</li>` : `<li>Take profit: off — ride the trend until the 20-day closing-low exit</li>`}
         <li>Exit: on a daily close below the 20-day closing low (now ${fp(a.exitLevel)}; it rises as the trend runs)</li>
         <li class="muted">20% reference stop ≈ ${fp(a.plan.refStop)}: drawn only; the original didn't place it</li>
         <li class="muted">Original sizing: position = 5% of the account (500 USDT on 10,000)</li></ul>` : ""}
       ${a.trade ? `<h3 class="group-title">System position</h3><ul class="small">
         <li>Entered ${T.dateStr(a.trade.entryT)} at ${fp(a.trade.entry)} · ${a.trade.days} day(s) · now <span class="${a.trade.gain >= 0 ? "pass" : "fail"}">${pctS(a.trade.gain)}</span></li>
-        <li>Take profit ${fp(a.trade.tp)} · exit on a close below ${fp(a.exitLevel)}</li>
+        <li>${Number.isFinite(a.trade.tp) ? `Take profit ${fp(a.trade.tp)} · ` : "No take profit · "}exit on a close below ${fp(a.exitLevel)}</li>
         <li class="muted">This is where the rules would be, replayed from ${T.dateStr(h.fromT)}. It isn't your own position.</li></ul>` : ""}
       <h3 class="group-title">Checks (latest daily close)</h3>
       <ul class="checks small">${(a.checks || []).map((c) => `<li><span class="${c.pass ? "pass" : "fail"}">${c.pass ? "✓" : "✗"}</span> ${esc(c.name)} — <span class="muted">${esc(c.detail)}</span></li>`).join("")}</ul>
@@ -358,7 +379,7 @@
       $("progress").textContent = `Checking ${sym} daily…`;
       try {
         const { raw, bars } = await fetchDaily(sym);
-        const r = T.evaluate(sym, bars); state.rawCache.set(sym, raw);
+        const r = T.evaluate(sym, bars, trendCfg()); state.rawCache.set(sym, raw);
         state.selected = { symbol: sym, alerts: [r], idx: 0, trend: true, checked: true };
         state.saved.chart = { symbol: sym, tf: "Daily" }; save();
         $("progress").textContent = `Checked ${sym} daily`;
@@ -445,7 +466,7 @@
     state.saved.strategy = m; save();
     $("stratSwitch").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.strat === m)));
     const tr = m === "trend";
-    $("tfToggles").hidden = tr; $("btLink").hidden = tr; $("checkTf").hidden = tr;
+    $("tfToggles").hidden = tr; $("btLink").hidden = tr; $("checkTf").hidden = tr; $("trendOpts").hidden = !tr;
     $("showA").textContent = tr ? "Signals only" : "A-grade only";
     $("showAll").textContent = tr ? "Everything" : "Everything that qualifies";
     $("tvCopy").textContent = tr ? "Copy entries" : "Copy A-grade";

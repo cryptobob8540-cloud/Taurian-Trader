@@ -39,8 +39,14 @@ function rows(closes) {
   await page.click("#scanBtn");
   await page.waitForFunction(() => /Done/.test(document.getElementById("progress").textContent), null, { timeout: 30000 });
   let list = await page.textContent("#list");
+  // default filters (1 year+ history, $10m turnover) hide these synthetic coins: 122 days, $5m turnover
+  if (!/hidden by the filters/.test(list)) failures.push("filters should hide short-history coins: " + list.replace(/\s+/g, " ").slice(0, 200));
+  await page.click("#optHist"); await page.selectOption("#optTurn", "0");
+  list = await page.textContent("#list");
   if (!/Enter long at next open · 1/.test(list) || !/BRK/.test(list)) failures.push("BRK should be the one entry: " + list.replace(/\s+/g, " ").slice(0, 300));
   if (/RIDE/.test(list)) failures.push("in-trade coin should be hidden in Signals only");
+  await page.click("#optTp"); if (!/Rescan to apply/.test(await page.textContent("#trendOpts"))) failures.push("TP toggle should ask for a rescan");
+  await page.click("#optTp");
   await page.click("#showAll");
   list = await page.textContent("#list");
   if (!/In a trade[^·]*· 1/.test(list) || !/RIDE/.test(list)) failures.push("RIDE should show as in a trade: " + list.replace(/\s+/g, " ").slice(0, 400));
