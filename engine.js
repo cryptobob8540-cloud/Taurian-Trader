@@ -486,13 +486,31 @@
   // ---------- Bonuses (Rulebook §10) ----------
   // Round number inside (or within half a typical candle of) the cradle zone. Round step = half the price's
   // leading power of ten: 0.9979 -> 0.05 (0.95, 1.00), 0.0500 -> 0.005, 77,000 -> 5,000.
-  function roundNumberBonus(liveL, near, far, typ, mirrored) {
+  // Lowest low (long view) from the candle after the latest swing high (the leg's extreme) to the live candle.
+  function pullbackExtreme(E, sw) {
+    const hs = (sw || []).filter((x) => x.type === "H"), from = hs.length ? hs[hs.length - 1].i + 1 : E.length - 1;
+    let lo = Infinity; for (let i = Math.min(from, E.length - 1); i < E.length; i++) lo = Math.min(lo, E[i].l);
+    return Number.isFinite(lo) ? lo : undefined;
+  }
+  // v0.7.1 (owner, 14 Dec, JTO 2D): the level must be where the pullback turned. The stop goes beyond the pullback's
+  // extreme, so a round number only counts if the pullback reached it (within 1 typical candle) and didn't trade
+  // through it. A wick through it, or a level price never got to, doesn't count.
+  // pbExtreme = the pullback's extreme in the long view (lowest low since the leg's high), or undefined.
+  function roundNumberBonus(liveL, near, far, typ, mirrored, pbExtreme) {
     const real = (x) => (mirrored ? -x : x);
     const p = Math.abs(liveL.c), step = Math.pow(10, Math.floor(Math.log10(p))) * 0.5;
     const tol = 0.5 * CFG.roundTolTypical * typ;
     const a = Math.min(real(near), real(far)) - tol, b = Math.max(real(near), real(far)) + tol;
-    const lvl = Math.ceil(a / step) * step;
-    if (lvl > 0 && lvl <= b) return { met: true, detail: `Round number ${trim(lvl)} sits in the cradle zone` };
+    let broken = null;
+    for (let lvl = Math.ceil(a / step - 1e-9) * step; lvl <= b + 1e-12; lvl += step) {
+      if (!(lvl > 0)) continue;
+      const L = mirrored ? -lvl : lvl; // long view
+      if (pbExtreme === undefined) return { met: true, detail: `Round number ${trim(lvl)} sits in the cradle zone` };
+      if (L > pbExtreme + 1e-12) { broken = broken ?? { lvl, why: `the pullback's ${mirrored ? "high" : "low"} ${trim(real(pbExtreme))} went through it` }; continue; }
+      if (pbExtreme - L > CFG.roundTolTypical * typ) { broken = broken ?? { lvl, why: `the pullback ${mirrored ? "topped" : "bottomed"} at ${trim(real(pbExtreme))} and never reached it` }; continue; }
+      return { met: true, detail: `Round number ${trim(lvl)}: the pullback reached it and it held` };
+    }
+    if (broken !== null) return { met: false, detail: `Round number ${trim(broken.lvl)} doesn't count: ${broken.why}` };
     return { met: false, detail: `No round number (every ${trim(step)}) in the zone` };
   }
   function repeatingBonus(closedL, sw) {
@@ -568,7 +586,7 @@
 
     const bst = tb.typ ? stage(B, tb.typ, tb.sw) : { stage: "not enough history" };
     res.bonuses = {
-      round: roundNumberBonus(liveE, st.near, st.far, te.typ, !long),
+      round: roundNumberBonus(liveE, st.near, st.far, te.typ, !long, pullbackExtreme(E, te.sw)),
       repeating: repeatingBonus(te.closed, te.sw),
       backupZone: { met: ALERT_STAGES.includes(bst.stage), detail: `${preset.backup}: ${bst.stage}` },
       buildUp: { met: false, pending: true, detail: "Checked after the scan" },
@@ -651,6 +669,6 @@
   function trim(x) { return Number(x.toPrecision(8)).toString(); }
   function pct(x) { return `${Math.round(x * 100)}%`; }
 
-  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, repeatingBonus, buildUpLong, evaluate, evaluateBars, evaluateBuildUp, applyMarketAsOne, bonusScore, trendScore, qualityScore, sortAlerts, markAgainst };
+  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, pullbackExtreme, repeatingBonus, buildUpLong, evaluate, evaluateBars, evaluateBuildUp, applyMarketAsOne, bonusScore, trendScore, qualityScore, sortAlerts, markAgainst };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPEngine = API;
 })(typeof self !== "undefined" ? self : this);

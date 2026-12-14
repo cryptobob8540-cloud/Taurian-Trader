@@ -195,5 +195,17 @@ const base = { ...BT.DEFAULTS, balance: 10000, riskPct: 1 };
   const r = G.evaluate(d.symbol, G.PRESETS.find((p) => p.entry === d.entry), { native, now: d.now });
   ok("HEI 8H: wild swings inside the trend → Reject (owner: 'way out of whack')", r.grade === "Reject" && /wild|freak/.test((r.qualityNotes || []).join(" ")), `${r.grade}: ${(r.qualityNotes || []).join("; ")}`);
 }
+// ---- Round number bonus: only where the pullback turned (owner, 14 Dec, JTO 2D short) ----
+{
+  const live = { c: -0.155 }; // short → long view (mirrored); round step 0.05 → 0.20 in the zone 0.185–0.235
+  const never = G.roundNumberBonus(live, -0.185, -0.235, 0.01, true, -0.178);  // pullback topped at 0.178, never reached 0.20
+  const through = G.roundNumberBonus(live, -0.185, -0.235, 0.01, true, -0.2065); // wick to 0.2065 went through 0.20
+  const held = G.roundNumberBonus(live, -0.185, -0.235, 0.01, true, -0.1985);    // topped at 0.1985, just under 0.20
+  ok("JTO-style: 0.20 doesn't count when the pullback topped at 0.178 (stop sits above 0.178)", !never.met, never.detail);
+  ok("round number doesn't count when a wick went through it", !through.met && /went through/.test(through.detail), through.detail);
+  ok("round number counts when the pullback reached it and turned", held.met, held.detail);
+  const longHeld = G.roundNumberBonus({ c: 105 }, 101, 99, 2, false, 100.2), longBroke = G.roundNumberBonus({ c: 105 }, 101, 99, 2, false, 99.4);
+  ok("long: round 100 counts when the pullback low turned just above it, not when it went below", longHeld.met && !longBroke.met, `${longHeld.detail} | ${longBroke.detail}`);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
