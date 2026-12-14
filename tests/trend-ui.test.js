@@ -54,10 +54,16 @@ function rows(closes) {
   await page.click('#list .row[data-sym="BRKUSDT"]');
   const d = await page.textContent("#detail");
   if (!/Take profit/.test(d) || !/40-day closing high/.test(d)) failures.push("entry detail missing plan/checks");
+  await page.waitForSelector("#tv canvas", { timeout: 5000 }).catch(() => failures.push("levels chart canvas not drawn"));
+  const legend = await page.evaluate(() => !!window.TrendChart);
+  if (!legend) failures.push("TrendChart not loaded");
   await page.screenshot({ path: path.join(__dirname, "shot-trend.png") });
   await page.fill("#checkSym", "flat"); await page.click("#checkForm button");
   await page.waitForFunction(() => /Checked FLATUSDT/.test(document.getElementById("progress").textContent), null, { timeout: 15000 });
   if (!/✗ 40-day closing high/.test(await page.textContent("#detail"))) failures.push("FLAT check should fail the breakout");
+  await page.click("#chartMode");
+  if (await page.$("#tv canvas")) failures.push("TradingView chart toggle should replace the levels chart");
+  await page.click("#chartMode"); await page.waitForSelector("#tv canvas", { timeout: 5000 }).catch(() => failures.push("levels chart did not come back"));
   await page.click('#stratSwitch [data-strat="cradle"]');
   if (!/CRAD/.test(await page.textContent("#list"))) failures.push("Cradle scan lost after switching back");
   if (await page.isHidden("#tfToggles")) failures.push("timeframe toggles should be back in Cradle mode");

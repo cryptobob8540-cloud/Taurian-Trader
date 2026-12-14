@@ -57,7 +57,7 @@
       else if (i - lastExit >= cfg.cooldown && c[i] > maxPrev(c, i, cfg.breakoutLen) && c[i] > avg[i]) pendEntry = true;
     }
     function closeTrade(i, px, why) {
-      trades.push({ entryT: pos.entryT, entry: pos.entry, exitT: closedBars[i].t, exit: px, why, ret: px / pos.entry - 1, days: i - pos.entryIdx });
+      trades.push({ entryT: pos.entryT, entry: pos.entry, tp: pos.tp, exitT: closedBars[i].t, exit: px, why, ret: px / pos.entry - 1, days: i - pos.entryIdx });
       pos = null; lastExit = i;
     }
     const n = closedBars.length, li = n - 1;
@@ -134,6 +134,21 @@
     return res;
   }
 
+  // Everything the levels chart needs (v0.7.3): per-bar SMA and exit level, past trades with bar indexes,
+  // and the open position. bars = closed candles followed by the forming one, oldest first.
+  function chartData(bars, cfg = CFG) {
+    const closed = bars.filter((b) => b.closed);
+    const r = replay(closed, cfg), c = bars.map((b) => b.c), sma50 = sma(c.slice(0, closed.length), cfg.smaLen);
+    const idx = new Map(bars.map((b, i) => [b.t, i]));
+    const exitLvl = bars.map((_, i) => (i >= cfg.exitLen ? minPrev(c, Math.min(i, closed.length), cfg.exitLen) : NaN));
+    return {
+      bars, sma: [...sma50, ...new Array(bars.length - closed.length).fill(sma50[sma50.length - 1])], exitLvl,
+      trades: r.trades.map((t) => ({ ...t, entryIdx: idx.get(t.entryT), exitIdx: idx.get(t.exitT) })),
+      pos: r.pos ? { ...r.pos } : null, pendEntry: r.pendEntry, pendExit: r.pendExit,
+      tpPct: cfg.tpPct, refStopPct: cfg.refStopPct, nextExitLevel: r.exitLevel, breakoutLevel: r.breakoutLevel,
+    };
+  }
+
   const STATUS_ORDER = { Entry: 0, Exit: 1, "In trade": 2, Watch: 3, "Cooling off": 4, None: 5 };
   function sortResults(a, b) {
     return (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]) || ((b.turnover || 0) - (a.turnover || 0));
@@ -142,6 +157,6 @@
   function dateStr(t) { return new Date(t).toISOString().slice(0, 10); }
   function fmt(x) { if (!Number.isFinite(x)) return String(x); const a = Math.abs(x); return a >= 100 ? x.toFixed(2) : a >= 1 ? x.toFixed(4) : x.toPrecision(5); }
 
-  const API = { CFG, sma, replay, evaluate, sortResults, STATUS_ORDER, dateStr, fmt };
+  const API = { CFG, sma, replay, evaluate, chartData, sortResults, STATUS_ORDER, dateStr, fmt };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPTrend = API;
 })(typeof window !== "undefined" ? window : globalThis);

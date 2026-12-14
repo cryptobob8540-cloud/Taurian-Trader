@@ -195,7 +195,7 @@
       <button class="chip" id="optHist" aria-pressed="${o.minHistory}" title="Hide coins with less than a year of daily candles on Bybit">1 year+ history</button>
       <select id="optTurn" aria-label="Minimum 24h turnover" title="Hide coins below this 24h turnover">${TURN.map(([v, n]) => `<option value="${v}" ${v === o.minTurnover ? "selected" : ""}>${n} turnover</option>`).join("")}</select>
       ${s && s.tp !== undefined && s.tp !== o.tp ? `<span class="small err">Rescan to apply the take-profit change</span>` : ""}`;
-    $("optTp").addEventListener("click", () => { o.tp = !o.tp; save(); renderTrendOpts(); });
+    $("optTp").addEventListener("click", () => { o.tp = !o.tp; save(); renderTrendOpts(); if (levelsMode()) renderChart(); });
     $("optHist").addEventListener("click", () => { o.minHistory = !o.minHistory; save(); render(); });
     $("optTurn").addEventListener("change", (e) => { o.minTurnover = +e.target.value; save(); render(); });
   }
@@ -425,14 +425,37 @@
 
   // ---------- Chart ----------
   // Recreated on every change with the same studies, so the EMAs and MACD are always there.
-  let chartKey = "";
+  let chartKey = "", tchart = null;
+  // v0.7.3 (owner, 14 Dec): in Trend following mode the chart is Taurian's own levels chart (entry, TP,
+  // 20-day-low trailing exit, 20% reference stop, 50 SMA, past trades), because the TradingView embed
+  // can't draw custom lines. "Show TradingView chart" switches back to the embed.
+  const levelsMode = () => isTrend() && !state.saved.trendTv;
+  async function renderLevelsChart(symbol) {
+    const key = `L|${symbol}|${state.saved.trendOpts.tp}`; if (key === chartKey && tchart) return; chartKey = key;
+    if (tchart) { tchart.destroy(); tchart = null; }
+    $("tv").innerHTML = `<p class="muted" style="padding:12px">Loading ${esc(symbol)} daily candles…</p>`;
+    let raw = state.rawCache.get(symbol);
+    if (!raw?.rows?.D) {
+      try { raw = await fetchNative(symbol, ["D"]); state.rawCache.set(symbol, raw); }
+      catch (e) { if (chartKey === key) $("tv").innerHTML = `<p class="err" style="padding:12px">${esc(symbol)}: ${esc(e.message)}. Use Open in TradingView.</p>`; return; }
+    }
+    if (chartKey !== key) return; // another coin was picked while loading
+    const bars = G.parseBybit(raw.rows.D, IV_MS.D, raw.now);
+    if (!window.TrendChart || bars.length < 2) { $("tv").innerHTML = `<p class="muted" style="padding:12px">Not enough daily candles to chart.</p>`; return; }
+    tchart = window.TrendChart.create($("tv"));
+    tchart.setData(T.chartData(bars, trendCfg()), symbol);
+  }
   function renderChart() {
     const { symbol, tf } = state.saved.chart;
+    $("chartTf").hidden = isTrend(); $("chartMode").hidden = !isTrend();
+    $("chartMode").textContent = state.saved.trendTv ? "Show levels chart" : "Show TradingView chart";
     const iv = (CHART_TF.find(([n]) => n === tf) || ["4H", "240"])[1];
     $("chartTitle").textContent = symbol;
     $("chartTf").value = tf;
     $("tvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent("BYBIT:" + symbol + ".P")}&interval=${encodeURIComponent(iv)}`;
+    if (levelsMode()) { $("tvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent("BYBIT:" + symbol + ".P")}&interval=D`; $("chartTitle").textContent = symbol; return renderLevelsChart(symbol); }
     const key = symbol + "|" + iv + "|" + state.saved.strategy; if (key === chartKey) return; chartKey = key;
+    if (tchart) { tchart.destroy(); tchart = null; }
     if (!window.TradingView) { $("tv").innerHTML = `<p class="muted" style="padding:12px">Chart couldn't load. Use Open in TradingView.</p>`; return; }
     $("tv").innerHTML = "";
     new window.TradingView.widget({
@@ -477,6 +500,7 @@
     if (tr) state.saved.chart.tf = "Daily";
     render(); renderChart();
   }
+  $("chartMode").addEventListener("click", () => { state.saved.trendTv = !state.saved.trendTv; save(); chartKey = ""; renderChart(); });
   $("stratSwitch").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { if (!state.running && b.dataset.strat !== state.saved.strategy) setStrategy(b.dataset.strat); }));
   function buildToggles() {
     $("tfToggles").innerHTML = G.PRESETS.map((p) => `<button class="chip" data-tf="${p.entry}" aria-pressed="${state.saved.enabled.includes(p.entry)}" title="${p.entry} entry · ${p.backup} backup · ${p.context} context">${p.entry}</button>`).join("");

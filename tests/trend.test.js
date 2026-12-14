@@ -55,6 +55,14 @@ t("Coins report their days of daily history (for the 1 year+ filter)", () => {
   eq(T.evaluate("BTCUSDT", upTo.slice(-400)).historyDays, 400);
 });
 
+t("Chart data: trades carry bar indexes and TP, exit level per bar, open position", () => {
+  const live = upTo.map((b, i) => ({ ...b, closed: i < upTo.length - 1 }));
+  const d = T.chartData(live);
+  eq(d.bars.length, live.length); eq(d.exitLvl.length, live.length); eq(d.sma.length, live.length);
+  const x = d.trades.find((y) => y.entryT === day("2020-10-13"));
+  ok(x && d.bars[x.entryIdx].t === x.entryT && d.bars[x.exitIdx].t === x.exitT && Math.abs(x.tp / x.entry - 2) < 1e-9, JSON.stringify(x));
+});
+
 // Synthetic: flat base, then a breakout.
 function series(closes, { live = true } = {}) {
   const out = []; let prev = closes[0];
