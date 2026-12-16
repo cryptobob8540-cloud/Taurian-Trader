@@ -277,8 +277,10 @@
   function cleanerHtml(a) {
     if (!a.respectAll?.length) return "";
     const line = (x) => `${x.tf}: ${x.rejected} of ${x.touches} zone touches bounced${x.inside ? `, ${x.inside} closed inside` : ""}${x.through ? `, ${x.through} closed through the 20 EMA` : ""}${x.eligible ? "" : !x.contextOk ? " (backup/context not confirming)" : !x.isAlert ? " (not passing all rules)" : " (too few touches)"}`;
-    const c = a.cleaner;
-    const head = c
+    const c = a.cleaner, wk = a.weaker;
+    const head = wk
+      ? `<p class="small"><b>Hidden from the list.</b> The ${esc(wk.tf)} respects the cradle zone more cleanly, but it isn't passing your rules yet${wk.contextOk ? "" : " (its backup/context isn't confirming)"}. Not one of the best setups right now.</p>`
+      : c
       ? `<p class="cleaner"><b>↗ Trade the ${esc(c.tf)}?</b> Price is respecting the cradle zone more cleanly there, and it passes all your rules there too (backup, context, grade).${c.stage ? ` ${esc(c.tf)} is ${esc(c.stage.toLowerCase())}.` : ""}</p>`
       : `<p class="small muted">Zone respect: ${esc(a.entry)} is the cleanest nearby timeframe.</p>`;
     return `${head}<details class="small muted"><summary>Zone respect by timeframe</summary>${a.respectAll.map((x) => `<div${x.tf === a.entry ? ' style="color:var(--text)"' : ""}>${esc(line(x))}</div>`).join("")}</details>`;
@@ -290,17 +292,32 @@
   // The list's grouping and order, shared by the list and the TradingView export.
   function groupScan(s) {
     const bySymbol = new Map();
-    for (const a of [...s.alerts].sort(G.sortAlerts)) { if (!bySymbol.has(a.symbol)) bySymbol.set(a.symbol, []); bySymbol.get(a.symbol).push(a); }
+    for (const a of [...s.alerts].filter((x) => !x.weaker).sort(G.sortAlerts)) { if (!bySymbol.has(a.symbol)) bySymbol.set(a.symbol, []); bySymbol.get(a.symbol).push(a); }
     const groups = { "A-grade": [], "Be aware": [] };
     for (const [sym, list] of bySymbol) groups[list.some((a) => a.grade === "A-grade") ? "A-grade" : "Be aware"].push([sym, list]);
     return groups;
+  }
+
+  function rowHtml(sym, list) {
+        const a = list[0], mixed = list.some((x) => x.direction !== a.direction);
+        const dirTag = (x) => (mixed ? ` <span class="${x.direction === "Long" ? "long" : "short"}">${x.direction}</span>` : "");
+        return `<button class="row panel ${state.selected?.symbol === sym ? "active" : ""}" data-sym="${esc(sym)}">
+          <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
+          <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
+          <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>${dirTag(x)}`).join(" ")}</div>
+          ${list.some((x) => x.weaker) ? `<div class="small muted">${list.filter((x) => x.weaker).map((x) => `${x.entry}: cleaner on ${x.weaker.tf}, which isn't passing your rules yet`).join(" · ")}</div>` : ""}
+          ${list.some((x) => x.cleaner) ? `<div class="small cleaner">↗ ${list.filter((x) => x.cleaner).map((x) => `Cleaner on ${x.cleaner.tf} (${x.entry} alert)`).join(" · ")}</div>` : ""}
+          ${list.some((x) => x.against) ? `<div class="small err">⚠ ${list.filter((x) => x.against).map((x) => `${x.entry} ${x.direction.toLowerCase()} is against the ${x.against} trend`).join(" · ")}</div>` : ""}
+          <div class="small muted">${Object.entries(a.bonuses).filter(([, v]) => v.met).map(([k]) => `<span class="bonus-on">+ ${BONUS_NAMES[k]}</span>`).join(" · ") || "No bonuses"}${a.stale ? " · from earlier scan" : ""}</div>
+        </button>`;
   }
 
   function render() {
     if (isTrend()) return renderTrend();
     const s = state.saved.scan;
     if (!s) { $("stats").hidden = true; $("summary").textContent = "Press Scan market. Scans run only while this page is open."; $("errors").innerHTML = ""; $("list").innerHTML = ""; return; }
-    const longA = s.alerts.filter((a) => a.direction === "Long").length, shortA = s.alerts.length - longA;
+    const visible = s.alerts.filter((a) => !a.weaker), hiddenTf = s.alerts.filter((a) => a.weaker);
+    const longA = visible.filter((a) => a.direction === "Long").length, shortA = visible.length - longA;
     $("stats").hidden = false;
     $("stats").innerHTML = `<div class="stat"><div class="lbl">Markets scanned</div><div class="val cyan">${s.checked}</div></div>
       <div class="stat"><div class="lbl">Bullish trends</div><div class="val long">${s.trending.Long}</div></div>
@@ -308,6 +325,7 @@
     $("summary").innerHTML = `${s.complete ? "" : "<span>Partial scan</span>"}
       <span>Alerts: <b class="long">${longA} long</b> · <b class="short">${shortA} short</b></span>
       ${s.thin ? `<span>Dropped as too thin: <b>${s.thin}</b></span>` : ""}
+      ${hiddenTf.length ? `<span>Hidden, cleaner on another timeframe: <b>${hiddenTf.length}</b></span>` : ""}
       ${s.market?.dominant ? `<span><b class="${s.market.dominant === "Long" ? "long" : "short"}">Market moving as one: ${s.market.dominant}</b></span>` : ""}
       <span>Scan ${new Date(s.at).toLocaleString("en-AU")}</span>`;
     $("errors").innerHTML = s.errors.length ? `<details><summary>${s.errors.length} symbols couldn't be checked</summary>${s.errors.map(esc).join("<br>")}</details>` : "";
@@ -318,21 +336,18 @@
     for (const g of shown) {
       html += `<div class="group-title ${g === "A-grade" ? "gold" : ""}">${g} · ${groups[g].length}</div>`;
       if (!groups[g].length) html += `<div class="muted small">None this scan.</div>`;
-      for (const [sym, list] of groups[g]) {
-        const a = list[0], mixed = list.some((x) => x.direction !== a.direction);
-        const dirTag = (x) => (mixed ? ` <span class="${x.direction === "Long" ? "long" : "short"}">${x.direction}</span>` : "");
-        html += `<button class="row panel ${state.selected?.symbol === sym ? "active" : ""}" data-sym="${esc(sym)}">
-          <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
-          <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
-          <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>${dirTag(x)}`).join(" ")}</div>
-          ${list.some((x) => x.cleaner) ? `<div class="small cleaner">↗ ${list.filter((x) => x.cleaner).map((x) => `Cleaner on ${x.cleaner.tf} (${x.entry} alert)`).join(" · ")}</div>` : ""}
-          ${list.some((x) => x.against) ? `<div class="small err">⚠ ${list.filter((x) => x.against).map((x) => `${x.entry} ${x.direction.toLowerCase()} is against the ${x.against} trend`).join(" · ")}</div>` : ""}
-          <div class="small muted">${Object.entries(a.bonuses).filter(([, v]) => v.met).map(([k]) => `<span class="bonus-on">+ ${BONUS_NAMES[k]}</span>`).join(" · ") || "No bonuses"}${a.stale ? " · from earlier scan" : ""}</div>
-        </button>`;
-      }
+      for (const [sym, list] of groups[g]) html += rowHtml(sym, list);
+    }
+    if (hiddenTf.length) {
+      const bySym = new Map();
+      for (const a of [...hiddenTf].sort(G.sortAlerts)) { if (!bySym.has(a.symbol)) bySym.set(a.symbol, []); bySym.get(a.symbol).push(a); }
+      html += `<details class="hidden-tf"${state.hiddenOpen ? " open" : ""}><summary class="group-title">Hidden: cleaner on another timeframe · ${hiddenTf.length}</summary>
+        <div class="small muted" style="margin:4px 0 8px">A nearby timeframe respects the zone better but doesn't pass your rules yet, so these aren't among the best setups.</div>
+        ${[...bySym].map(([sym, list]) => rowHtml(sym, list)).join("")}</details>`;
     }
     $("list").innerHTML = html;
     $("list").querySelectorAll(".row").forEach((el) => el.addEventListener("click", () => select(el.dataset.sym)));
+    const hd = $("list").querySelector("details.hidden-tf"); if (hd) hd.addEventListener("toggle", () => { state.hiddenOpen = hd.open; });
     if (state.selected) renderDetail();
   }
 

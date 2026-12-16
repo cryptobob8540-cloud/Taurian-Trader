@@ -685,10 +685,16 @@
       const ms = TF[r.entry].ms;
       const peers = results.filter((o) => o.direction === r.direction && o.respect && TF[o.entry].ms <= ms * 2 && TF[o.entry].ms >= ms / 2);
       r.respectAll = peers.sort((a, b) => TF[a.entry].ms - TF[b.entry].ms)
-        .map((o) => ({ tf: o.entry, ...o.respect, eligible: !!o.alert && o.respect.touches >= CFG.respectMinTouches, contextOk: !!o.trending, isAlert: !!o.alert, stage: o.stage || null, grade: o.grade || null }));
+        .map((o) => ({ tf: o.entry, ...o.respect, eligible: !!o.alert && o.respect.touches >= CFG.respectMinTouches, contextOk: !!o.trending, isAlert: !!o.alert, ownTrend: !!o.entryTrend, stage: o.stage || null, grade: o.grade || null }));
       const mine = r.respect;
       const best = r.respectAll.filter((x) => x.eligible).sort((a, b) => b.score - a.score)[0];
       r.cleaner = mine && best && best.tf !== r.entry && best.score >= mine.score + CFG.respectMargin ? best : null;
+      // v0.9.2 (owner, 16 Dec: "yeah hide them. Its just noise"): a nearby timeframe with its own trend in place
+      // respects the zone clearly better but isn't a full alert by the rules → this alert is marked to be hidden.
+      const rival = r.cleaner ? null : r.respectAll
+        .filter((x) => x.tf !== r.entry && !x.isAlert && x.ownTrend && x.touches >= CFG.respectMinTouches && mine && x.score >= mine.score + CFG.respectMargin)
+        .sort((a, b) => b.score - a.score)[0];
+      r.weaker = rival || null;
     }
   }
   function markAgainst(results) {

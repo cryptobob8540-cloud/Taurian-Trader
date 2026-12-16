@@ -196,6 +196,7 @@ console.log("Cleaner timeframe flag (owner, 16 Dec: ARX/RE 2H vs 4H; same rules 
       const four = r.respectAll.find((x) => x.tf === "4H"), best = [...r.respectAll].sort((a, b) => b.score - a.score)[0];
       eq(best.tf, "4H"); eq(four.through, 0); ok(r.respect.through > 0, "2H had closes through the 20 EMA");
       eq(four.contextOk, false); eq(four.eligible, false); eq(r.cleaner, null); // and RE 3H (Reject) doesn't count either
+      eq(r.weaker && r.weaker.tf, "4H"); // v0.9.2: hidden from the list (owner: "yeah hide them. Its just noise")
       ok(r.respectAll.every((x) => ["1H", "2H", "3H", "4H"].includes(x.tf)), "only nearby timeframes compared");
     });
   }
@@ -205,6 +206,8 @@ console.log("Cleaner timeframe flag (owner, 16 Dec: ARX/RE 2H vs 4H; same rules 
     eq(res[0].cleaner, null); // 4H has too few touches to count
     res[1].respect.touches = 12; res[1].alert = true; G.markCleanerTf(res); eq(res[0].cleaner.tf, "4H"); eq(res[0].grade, "A-grade"); eq(res[0].alert, true);
     res[1].alert = false; G.markCleanerTf(res); eq(res[0].cleaner, null); // 4H not a full alert by your rules: no flag
+    eq(res[0].weaker.tf, "4H"); eq(res[0].alert, true); // …so the 2H is marked to hide (engine never deletes it)
+    res[1].entryTrend = false; G.markCleanerTf(res); eq(res[0].weaker, null); // 4H's own trend broken: nothing to hide for
   });
 }
 
