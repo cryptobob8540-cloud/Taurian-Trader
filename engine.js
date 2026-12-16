@@ -675,8 +675,9 @@
     return { candles: N, touches, rejected, inside, through, score: +((rejected + 1) / (touches + through + 2)).toFixed(3) };
   }
   // Flag an alert when another scanned timeframe of the same coin and direction respects the zone clearly better.
-  // Candidates: that timeframe's own trend checks pass (entryTrend) and ≥ CFG.respectMinTouches zone touches.
-  // The candidate's higher-TF context may not be confirming yet (ARX/RE 4H: Daily still sideways) — shown, not hidden.
+  // Candidates must pass the same rules as any alert: entry, backup AND context trends all confirming (owner, 16 Dec:
+  // "if it doesn't [have 8H backup and Daily context], it's not abiding by the rules") — so the other timeframe must be a
+  // full alert itself (trend, backup, context, grade, stage, quality checks), plus ≥ respectMinTouches.
   function markCleanerTf(results) {
     for (const r of results) {
       if (!r.alert) continue;
@@ -684,7 +685,7 @@
       const ms = TF[r.entry].ms;
       const peers = results.filter((o) => o.direction === r.direction && o.respect && TF[o.entry].ms <= ms * 2 && TF[o.entry].ms >= ms / 2);
       r.respectAll = peers.sort((a, b) => TF[a.entry].ms - TF[b.entry].ms)
-        .map((o) => ({ tf: o.entry, ...o.respect, eligible: !!o.entryTrend && o.respect.touches >= CFG.respectMinTouches, contextOk: !!o.trending, stage: o.stage || null, grade: o.grade || null }));
+        .map((o) => ({ tf: o.entry, ...o.respect, eligible: !!o.alert && o.respect.touches >= CFG.respectMinTouches, contextOk: !!o.trending, isAlert: !!o.alert, stage: o.stage || null, grade: o.grade || null }));
       const mine = r.respect;
       const best = r.respectAll.filter((x) => x.eligible).sort((a, b) => b.score - a.score)[0];
       r.cleaner = mine && best && best.tf !== r.entry && best.score >= mine.score + CFG.respectMargin ? best : null;

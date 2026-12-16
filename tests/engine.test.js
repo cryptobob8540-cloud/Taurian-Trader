@@ -180,7 +180,7 @@ t("2D/4D aggregation still excludes incomplete buckets", () => {
   const agg = G.aggregate(base, D, 2 * D, 10 * D); eq(agg.length, 5); ok(agg.every((b) => b.closed));
 });
 
-console.log("Cleaner timeframe flag (owner, 16 Dec: ARX and RE alerted on 2H, 4H is the right timeframe)");
+console.log("Cleaner timeframe flag (owner, 16 Dec: ARX/RE 2H vs 4H; same rules apply to the cleaner TF)");
 {
   const fs = require("fs"), path = require("path");
   const IVMS = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
@@ -191,17 +191,20 @@ console.log("Cleaner timeframe flag (owner, 16 Dec: ARX and RE alerted on 2H, 4H
     G.markCleanerTf(all); return all.find((r) => r.entry === "2H");
   };
   for (const f of ["ARXUSDT_2H_2026-12-16-12-11.json", "REUSDT_2H_2026-12-16-12-11.json"]) {
-    t(`${f.split("_")[0]} 2H alert is flagged as cleaner on 4H`, () => {
-      const r = run(f); eq(r.alert, true); eq(r.cleaner && r.cleaner.tf, "4H");
-      eq(r.cleaner.through, 0); ok(r.respect.through > 0, "2H had closes through the 20 EMA");
+    t(`${f.split("_")[0]} 4H respects the zone best, but no flag: its Daily context isn't confirming (same rules apply)`, () => {
+      const r = run(f); eq(r.alert, true);
+      const four = r.respectAll.find((x) => x.tf === "4H"), best = [...r.respectAll].sort((a, b) => b.score - a.score)[0];
+      eq(best.tf, "4H"); eq(four.through, 0); ok(r.respect.through > 0, "2H had closes through the 20 EMA");
+      eq(four.contextOk, false); eq(four.eligible, false); eq(r.cleaner, null); // and RE 3H (Reject) doesn't count either
       ok(r.respectAll.every((x) => ["1H", "2H", "3H", "4H"].includes(x.tf)), "only nearby timeframes compared");
     });
   }
   t("flag only: grade and alert are not changed by it", () => {
-    const mk = (entry, score, touches) => ({ entry, direction: "Short", alert: entry === "2H", entryTrend: true, grade: "A-grade", respect: { score, touches, rejected: touches, inside: 0, through: 0 } });
+    const mk = (entry, score, touches) => ({ entry, direction: "Short", alert: entry === "2H", entryTrend: true, trending: true, grade: "A-grade", respect: { score, touches, rejected: touches, inside: 0, through: 0 } });
     const res = [mk("2H", 0.6, 20), mk("4H", 0.9, 4)]; G.markCleanerTf(res);
     eq(res[0].cleaner, null); // 4H has too few touches to count
-    res[1].respect.touches = 12; G.markCleanerTf(res); eq(res[0].cleaner.tf, "4H"); eq(res[0].grade, "A-grade"); eq(res[0].alert, true);
+    res[1].respect.touches = 12; res[1].alert = true; G.markCleanerTf(res); eq(res[0].cleaner.tf, "4H"); eq(res[0].grade, "A-grade"); eq(res[0].alert, true);
+    res[1].alert = false; G.markCleanerTf(res); eq(res[0].cleaner, null); // 4H not a full alert by your rules: no flag
   });
 }
 

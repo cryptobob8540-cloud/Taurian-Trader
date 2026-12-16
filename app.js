@@ -276,10 +276,10 @@
   // v0.9 cleaner-timeframe flag (flag only: grading and sorting unchanged)
   function cleanerHtml(a) {
     if (!a.respectAll?.length) return "";
-    const line = (x) => `${x.tf}: ${x.rejected} of ${x.touches} zone touches bounced${x.inside ? `, ${x.inside} closed inside` : ""}${x.through ? `, ${x.through} closed through the 20 EMA` : ""}${x.eligible ? "" : x.touches < G.CFG.respectMinTouches ? " (too few touches)" : " (own trend not passing)"}`;
+    const line = (x) => `${x.tf}: ${x.rejected} of ${x.touches} zone touches bounced${x.inside ? `, ${x.inside} closed inside` : ""}${x.through ? `, ${x.through} closed through the 20 EMA` : ""}${x.eligible ? "" : !x.contextOk ? " (backup/context not confirming)" : !x.isAlert ? " (not passing all rules)" : " (too few touches)"}`;
     const c = a.cleaner;
     const head = c
-      ? `<p class="cleaner"><b>↗ Trade the ${esc(c.tf)}?</b> Price is respecting the cradle zone more cleanly there.${c.contextOk ? "" : ` Its higher-timeframe context isn't confirming yet, so it isn't alerting on ${esc(c.tf)}.`}${c.stage ? ` ${esc(c.tf)} is ${esc(c.stage.toLowerCase())}.` : ""}</p>`
+      ? `<p class="cleaner"><b>↗ Trade the ${esc(c.tf)}?</b> Price is respecting the cradle zone more cleanly there, and it passes all your rules there too (backup, context, grade).${c.stage ? ` ${esc(c.tf)} is ${esc(c.stage.toLowerCase())}.` : ""}</p>`
       : `<p class="small muted">Zone respect: ${esc(a.entry)} is the cleanest nearby timeframe.</p>`;
     return `${head}<details class="small muted"><summary>Zone respect by timeframe</summary>${a.respectAll.map((x) => `<div${x.tf === a.entry ? ' style="color:var(--text)"' : ""}>${esc(line(x))}</div>`).join("")}</details>`;
   }
