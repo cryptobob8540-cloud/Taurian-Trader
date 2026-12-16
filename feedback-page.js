@@ -66,7 +66,7 @@
         ${l.map((r) => `<tr class="pick ${st.sel === r.id ? "sel" : ""}" data-id="${r.id}"><td>${fmtT(r.general.assessedAt)}</td><td>${esc(r.general.symbol.replace("USDT", ""))}</td><td>${esc(r.general.entryTf)}</td>
           <td class="${r.general.direction === "Long" ? "long" : "short"}">${esc(r.general.direction)}</td><td>${esc(r.scanner.classification)}</td>
           <td class="t-${r.manual.type}">${F.TYPES[r.manual.type]?.icon || ""} ${esc(F.TYPES[r.manual.type]?.label || r.manual.type)}</td>
-          <td>${r.manual.codes.map((c) => `<span class="fb-tag" title="${esc(F.CODE_NAME[c])}">${c}</span>`).join("")}</td><td class="small muted">${esc(r.manual.notes.slice(0, 60))}${r.manual.notes.length > 60 ? "…" : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Nothing matches these filters.</td></tr>`}
+          <td>${r.manual.codes.map((c) => `<span class="fb-tag" title="${esc(F.CODE_NAME[c])}">${c}</span>`).join("")}</td><td class="small muted">${(r.manual.images || []).length ? `📎${r.manual.images.length} ` : ""}${esc(r.manual.notes.slice(0, 60))}${r.manual.notes.length > 60 ? "…" : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Nothing matches these filters.</td></tr>`}
         </tbody></table></div></div>`;
     $("dash").querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => { st.sel = tr.dataset.id; st.armed = null; render(); }));
     detail();
@@ -89,6 +89,7 @@
       <p class="t-${m.type}" style="margin:4px 0"><b>${F.TYPES[m.type]?.icon} ${esc(F.TYPES[m.type]?.label)}</b></p>
       ${m.codes.length ? `<ul class="small" style="margin:2px 0">${m.codes.map((c) => `<li><b>${c}</b> ${esc(F.CODE_NAME[c] || "")} <span class="muted">· ${esc(F.CODE_CAT[c] || "")}</span></li>`).join("")}</ul>` : ""}
       ${m.notes ? `<p class="small">“${esc(m.notes)}”</p>` : ""}
+      ${(m.images || []).length ? `<div class="shots">${m.images.map((im, k) => `<img src="${im.dataUrl}" alt="Screenshot ${k + 1}" title="Click to enlarge">`).join("")}</div>` : ""}
       <p class="small muted">To change it, open this alert on the scanner while it's still listed, or delete it here.</p>
       <h3 class="group-title" style="margin-top:12px">Scanner's original decision</h3>
       <p class="small"><b>${esc(s.classification)}</b> · ${esc(s.status)}${s.qualityScore != null ? ` · quality score ${s.qualityScore}` : ""}${o.against ? ` · <span class="neg">against the ${esc(o.against)} trend</span>` : ""}<br><span class="muted">${esc(o.stageDetail || "")}</span></p>
@@ -99,6 +100,7 @@
       <div class="small" style="margin-top:6px"><b>Indicative order</b> ${ord?.available ? `trigger ${fmtP(ord.trigger)} · limit ${fmtP(ord.limit)} · stop ${fmtP(ord.stop)} · TP1 (≈1R, breakeven) ${fmtP(ord.tp1BreakevenAt1R)} <span class="muted">(${esc(ord.basis)})</span>` : `<span class="muted">unavailable — ${esc(ord?.why || "")}</span>`}</div>
       ${t.unavailable?.length ? `<p class="note">Unavailable: ${esc(t.unavailable.join(", "))}</p>` : ""}${t.notes?.length ? `<p class="note">${esc(t.notes.join(" "))}</p>` : ""}
     </div>`;
+    $("right").querySelectorAll(".shots img").forEach((im) => im.addEventListener("click", () => im.classList.toggle("big")));
     $("del").addEventListener("click", async () => {
       if (st.armed !== r.id) { st.armed = r.id; detail(); return; }
       await F.remove(r.id); st.list = st.list.filter((x) => x.id !== r.id); st.sel = null; st.armed = null; msg("Deleted."); fillFilters(); render(); storage();

@@ -134,21 +134,36 @@
         thresholdsNote: "Measured values are in each check's detail text; thresholds are in general.settings (engine CFG / LIQ).",
         order: indicativeOrder(a, snap, a.tick ?? ctx.tick) },
       technical: snap,
-      manual: { type: ctx.manual.type, codes: [...(ctx.manual.codes || [])].sort(), notes: ctx.manual.notes || "" },
+      manual: { type: ctx.manual.type, codes: [...(ctx.manual.codes || [])].sort(), notes: ctx.manual.notes || "", images: ctx.manual.images || [] },
     };
   }
 
   // ---------- CSV / JSON ----------
-  const CSV_COLS = ["id", "assessedAt", "symbol", "direction", "entryTf", "backupTf", "higherTf", "scannerVersion", "scannerGrade", "scannerStage", "qualityScore", "assessment", "codes", "codeNames", "notes", "signalCandleT", "dataNow", "refetched"];
+  const CSV_COLS = ["id", "assessedAt", "symbol", "direction", "entryTf", "backupTf", "higherTf", "scannerVersion", "scannerGrade", "scannerStage", "qualityScore", "assessment", "codes", "codeNames", "notes", "screenshots", "signalCandleT", "dataNow", "refetched"];
   function csvRow(r) {
     const g = r.general, cell = (v) => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const iso = (t) => (t ? new Date(t).toISOString() : "");
     return [r.id, iso(g.assessedAt), g.symbol, g.direction, g.entryTf, g.backupTf, g.higherTf, g.scannerVersion, r.scanner.classification, r.scanner.status, r.scanner.qualityScore,
-      TYPES[r.manual.type]?.label || r.manual.type, r.manual.codes.join(" "), r.manual.codes.map((c) => CODE_NAME[c] || c).join("; "), r.manual.notes, iso(g.signalCandleT), iso(r.technical.dataNow), r.technical.refetched].map(cell).join(",");
+      TYPES[r.manual.type]?.label || r.manual.type, r.manual.codes.join(" "), r.manual.codes.map((c) => CODE_NAME[c] || c).join("; "), r.manual.notes, (r.manual.images || []).length, iso(g.signalCandleT), iso(r.technical.dataNow), r.technical.refetched].map(cell).join(",");
   }
   const toCSV = (list) => [CSV_COLS.join(","), ...list.map(csvRow)].join("\n");
   const toJSON = (list, kind) => JSON.stringify({ app: "Taurian Trader", kind: kind || "feedback", schema: 1, exportedAt: new Date().toISOString(), count: list.length,
-    codes: CODES, readme: "Each assessment holds the scanner's original decision, the candles exactly as they were at the alert (rawRows = Bybit rows; timeframes = derived bars with EMA10/EMA20/MACD), measurements and the owner's manual assessment. No candles after the alert.", assessments: list });
+    codes: CODES, readme: "Each assessment holds the scanner's original decision, the candles exactly as they were at the alert (rawRows = Bybit rows; timeframes = derived bars with EMA10/EMA20/MACD), measurements and the owner's manual assessment (manual.images = his screenshots as JPEG data URLs). No candles after the alert.", assessments: list });
+
+  function shrink(file, maxW = 1920, q = 0.85) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, maxW / img.naturalWidth), c = document.createElement("canvas");
+        c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+        const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res({ name: file.name || "pasted screenshot", addedAt: Date.now(), width: c.width, height: c.height, dataUrl: c.toDataURL("image/jpeg", q) });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("not an image")); };
+      img.src = url;
+    });
+  }
 
   // ---------- IndexedDB (browser) ----------
   const DB = "taurian-feedback", STORE = "assessments";
@@ -196,7 +211,7 @@
     let existing = null; try { existing = await byKey(key); } catch { /* storage blocked */ }
     if (el.dataset.key && el.dataset.key !== key) return; // user moved on while loading
     el.dataset.key = key;
-    const st = { type: existing?.manual.type || null, codes: new Set(existing?.manual.codes || []), notes: existing?.manual.notes || "", filter: "" };
+    const st = { type: existing?.manual.type || null, codes: new Set(existing?.manual.codes || []), notes: existing?.manual.notes || "", filter: "", images: [...(existing?.manual.images || [])] };
     const draw = () => {
       const needCodes = st.type === "borderline" || st.type === "incorrect";
       const f = st.filter.trim().toLowerCase();
@@ -213,25 +228,42 @@
         ${needCodes ? `<div class="fb-codes"><input type="search" class="fb-search" placeholder="Search codes, e.g. F17 or pullback" value="${esc(st.filter)}">
           ${st.codes.size ? `<div class="small">Selected: ${[...st.codes].sort().map((c) => `<span class="fb-tag" title="${esc(CODE_NAME[c])}">${c}</span>`).join(" ")}</div>` : `<div class="small muted">Pick one or more reasons.</div>`}
           ${cats || `<div class="small muted">No code matches "${esc(st.filter)}".</div>`}</div>` : ""}
-        <textarea class="fb-notes" rows="2" placeholder="Notes (optional): why you agree or disagree">${esc(st.notes)}</textarea>
+        <textarea class="fb-notes" rows="2" placeholder="Notes (optional): why you agree or disagree. Paste a screenshot here with Ctrl+V">${esc(st.notes)}</textarea>
+        <div class="fb-shots">${st.images.map((im, k) => `<span class="fb-shot"><img src="${im.dataUrl}" alt="Screenshot ${k + 1}" data-big="${k}"><button class="fb-shot-x" data-rm="${k}" title="Remove this screenshot">×</button></span>`).join("")}
+          <label class="chip fb-add" title="Attach chart screenshots (or paste with Ctrl+V)">📎 Add screenshot<input type="file" accept="image/*" multiple hidden></label></div>
         <div class="toolbar"><button class="primary fb-save" ${st.type ? "" : "disabled"}>${existing ? "Update assessment" : "Save Assessment"}</button><span class="small fb-msg" role="status"></span></div>`;
       el.querySelectorAll("[data-type]").forEach((b) => b.addEventListener("click", () => { st.notes = el.querySelector(".fb-notes").value; st.type = b.dataset.type; if (st.type === "valid") st.codes.clear(); draw(); }));
       el.querySelectorAll("[data-code]").forEach((c) => c.addEventListener("change", () => { st.notes = el.querySelector(".fb-notes").value; c.checked ? st.codes.add(c.dataset.code) : st.codes.delete(c.dataset.code); const pos = el.querySelector(".fb-codes")?.scrollTop; draw(); const fc = el.querySelector(".fb-codes"); if (fc && pos) fc.scrollTop = pos; }));
       const s = el.querySelector(".fb-search");
       if (s) s.addEventListener("input", () => { st.notes = el.querySelector(".fb-notes").value; st.filter = s.value; draw(); const s2 = el.querySelector(".fb-search"); s2.focus(); s2.setSelectionRange(s2.value.length, s2.value.length); });
       el.querySelector(".fb-notes").addEventListener("input", (e) => { st.notes = e.target.value; });
+      el.querySelector(".fb-add input").addEventListener("change", async (e) => { await addImages([...e.target.files]); e.target.value = ""; });
+      el.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { st.notes = el.querySelector(".fb-notes").value; st.images.splice(+b.dataset.rm, 1); draw(); }));
+      el.querySelectorAll("[data-big]").forEach((im) => im.addEventListener("click", () => im.parentElement.classList.toggle("big")));
       el.querySelector(".fb-save").addEventListener("click", save);
     };
+    // Screenshots (owner, 16 Dec): pasted or attached; shrunk to ≤1920 px wide JPEG so the store and exports stay small.
+    async function addImages(files) {
+      const imgs = files.filter((f) => f && /^image\//.test(f.type));
+      if (!imgs.length) return;
+      st.notes = el.querySelector(".fb-notes")?.value ?? st.notes;
+      for (const f of imgs) { try { st.images.push(await shrink(f)); } catch { msg(`Couldn't read ${f.name || "that image"}`, true); } }
+      draw(); msg(`${st.images.length} screenshot${st.images.length === 1 ? "" : "s"} attached — press Save to keep ${st.images.length === 1 ? "it" : "them"}`);
+    }
+    el.addEventListener("paste", (e) => {
+      const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile());
+      if (files.some((f) => f && /^image\//.test(f.type))) { e.preventDefault(); addImages(files); }
+    });
     const msg = (t, err) => { const m = el.querySelector(".fb-msg"); if (m) { m.textContent = t; m.className = `small fb-msg ${err ? "err" : "pass"}`; } };
     async function save() {
       if (!st.type) return;
-      if ((st.type === "borderline" || st.type === "incorrect") && !st.codes.size && !st.notes.trim()) { msg("Pick at least one reason code or write a note.", true); return; }
+      if ((st.type === "borderline" || st.type === "incorrect") && !st.codes.size && !st.notes.trim() && !st.images.length) { msg("Pick a reason code, write a note or add a screenshot.", true); return; }
       const btn = el.querySelector(".fb-save"); btn.disabled = true; msg("Saving…");
       try {
-        const manual = { type: st.type, codes: [...st.codes].sort(), notes: st.notes.trim() };
+        const manual = { type: st.type, codes: [...st.codes].sort(), notes: st.notes.trim(), images: st.images };
         if (existing) {
           existing.manual = manual; existing.general.editedAt = Date.now();
-          (existing.history ||= []).push({ at: Date.now(), manual });
+          (existing.history ||= []).push({ at: Date.now(), manual: { ...manual, images: manual.images.length } });
           await put(existing);
         } else {
           let raw = ctx.getRaw && ctx.getRaw(), refetched = false;
