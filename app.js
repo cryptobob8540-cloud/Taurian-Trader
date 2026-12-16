@@ -64,7 +64,7 @@
     return out;
   }
   // Recent 5m and 15m candles for the liquidity check (no start time: the latest ones).
-  async function fetchLowTf(symbol, signal) { const raw = await fetchNative(symbol, ["5", "15"], signal); return parseAll(raw.rows, raw.now); }
+  async function fetchLowTf(symbol, signal, extra = "") { const raw = await fetchNative(symbol, ["5", "15"], signal, extra); return parseAll(raw.rows, raw.now); }
   const IV_MS = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, "D": 864e5, "W": 6048e5 };
   function parseAll(rows, now) { const n = {}; for (const iv in rows) n[iv] = G.parseBybit(rows[iv], IV_MS[iv], now); return n; }
 
@@ -377,7 +377,7 @@
       ? `<p><b class="pass">Alert</b> · <span class="${a.grade === "A-grade" ? "grade-a" : ""}">${esc(a.grade)}</span> · ${stageBadge(a.stage)}</p>`
       : `<p><b class="fail">Not an alert</b> · ${esc(!a.trending ? "trend checks failed: " + (a.reason || "") : a.grade === "Reject" ? "price action rejected" : a.liquidity && !a.liquidity.pass ? "too thin to trade" : "outside the alert window (" + (a.stage || "") + ")")}</p>`;
     $("detail").innerHTML = `${tabs}
-      <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction || ""}</span>${a.grade ? ` · <span class="${a.grade === "A-grade" ? "grade-a" : ""}">${esc(a.grade)}</span>` : ""}${sel.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
+      <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction || ""}</span>${a.grade ? ` · <span class="${a.grade === "A-grade" ? "grade-a" : ""}">${esc(a.grade)}</span>` : ""}${sel.checked ? ' <span class="badge">checked by hand</span>' : ""}${a.asOf ? ` <span class="badge">as of ${esc(new Date(a.asOf).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" }))}</span>` : ""}</h2>
       <div class="small muted">Entry ${a.entry} · Backup ${a.backup} · Context ${a.context}${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
       ${verdict}
       ${cleanerHtml(a)}
@@ -428,28 +428,33 @@
       return;
     }
     const p = G.PRESETS.find((x) => x.entry === $("checkTf").value);
-    $("progress").textContent = `Checking ${sym} ${p.entry}…`;
+    // v0.9.3 (owner, 16 Dec): "As of" date, to export candles from older examples (beyond ~300 candles back).
+    const atMs = $("checkAt").value ? new Date($("checkAt").value).getTime() : null;
+    const asOf = atMs && atMs < Date.now() - 6e4 ? atMs : null, endQ = asOf ? `&end=${asOf}` : "";
+    const atText = asOf ? ` as of ${new Date(asOf).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}` : "";
+    $("progress").textContent = `Checking ${sym} ${p.entry}${atText}…`;
     try {
       const ms = G.TF[p.entry].ms, near = G.PRESETS.filter((x) => G.TF[x.entry].ms <= ms * 2 && G.TF[x.entry].ms >= ms / 2);
       const ivs = G.nativeNeeds([...new Set(near.flatMap((x) => [x.entry, x.backup, x.context]))]);
-      const raw = await fetchNative(sym, ivs, undefined);
+      const raw = await fetchNative(sym, ivs, undefined, endQ);
+      if (asOf) { raw.now = asOf; raw.asOf = asOf; }
       const data = { now: raw.now, native: parseAll(raw.rows, raw.now) };
       const r = G.evaluate(sym, p, data);
       try { G.markCleanerTf([r, ...near.filter((x) => x !== p).map((x) => G.evaluate(sym, x, data))]); } catch { /* flag is optional */ }
-      r.dataNow = raw.now;
+      r.dataNow = raw.now; if (asOf) r.asOf = asOf;
       try { const ins = await bybit(`instruments-info?category=linear&symbol=${sym}`); r.tick = +ins.result.list[0].priceFilter.tickSize; } catch { /* tick unknown: order left out */ }
       state.rawCache.set(sym, raw);
       if (r.bonuses) {
-        try { const lr = await fetchNative(sym, G.nativeNeeds(p.lower), undefined, `&start=${r.live.t}`); r.bonuses.buildUp = G.evaluateBuildUp(r, p, parseAll(lr.rows, lr.now), lr.now); }
+        try { const lr = await fetchNative(sym, G.nativeNeeds(p.lower), undefined, `&start=${r.live.t}${endQ}`); r.bonuses.buildUp = G.evaluateBuildUp(r, p, parseAll(lr.rows, lr.now), lr.now); }
         catch { r.bonuses.buildUp = { met: false, detail: "Lower-TF data unavailable" }; }
         delete r.bonuses.marketAsOne;
       }
-      try { const d = await fetchLowTf(sym); r.liquidity = G.liquidity(d["5"], d["15"], p.entry); }
+      try { const d = await fetchLowTf(sym, undefined, endQ); r.liquidity = G.liquidity(d["5"], d["15"], p.entry); }
       catch { r.liquidity = { pass: true, unknown: true, detail: "Liquidity not checked (data unavailable)" }; }
       if (r.alert && !r.liquidity.pass) r.alert = false;
       state.selected = { symbol: sym, alerts: [r], idx: 0, checked: true };
       state.saved.chart = { symbol: sym, tf: p.entry }; save();
-      $("progress").textContent = `Checked ${sym} ${p.entry}`;
+      $("progress").textContent = `Checked ${sym} ${p.entry}${atText}${asOf ? " · the chart on the right still shows today; Export candles saves the candles as they were then" : ""}`;
       render(); renderDetail(); renderChart();
     } catch (err) {
       $("progress").innerHTML = `<span class="err">${esc(sym)}: ${esc(err.message)}</span>`;
@@ -461,9 +466,9 @@
   function exportCandles(a) {
     const raw = state.rawCache.get(a.symbol);
     if (!raw) { alertNote("Candles are kept only for the latest scan in this tab. Run a scan, then export."); return; }
-    const blob = new Blob([JSON.stringify({ symbol: a.symbol, entry: a.entry, backup: a.backup, context: a.context, now: raw.now, exportedAt: new Date().toISOString(), result: slim(a), bybitRows: raw.rows })], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ symbol: a.symbol, entry: a.entry, backup: a.backup, context: a.context, now: raw.now, asOf: raw.asOf || null, exportedAt: new Date().toISOString(), result: slim(a), bybitRows: raw.rows })], { type: "application/json" });
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob); link.download = `${a.symbol}_${a.entry}_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+    link.href = URL.createObjectURL(blob); link.download = `${a.symbol}_${a.entry}_${raw.asOf ? "asof_" : ""}${new Date(raw.asOf || Date.now()).toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
     document.body.appendChild(link); link.click(); link.remove();
   }
   function alertNote(t) { $("progress").textContent = t; }
@@ -534,7 +539,7 @@
     state.saved.strategy = m; save();
     $("stratSwitch").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.strat === m)));
     const tr = m === "trend";
-    $("tfToggles").hidden = tr; $("btLink").hidden = tr; $("checkTf").hidden = tr; $("trendOpts").hidden = !tr;
+    $("tfToggles").hidden = tr; $("btLink").hidden = tr; $("checkTf").hidden = tr; $("checkAt").hidden = tr; $("checkAtLbl").hidden = tr; $("trendOpts").hidden = !tr;
     $("showA").textContent = tr ? "Signals only" : "A-grade only";
     $("showAll").textContent = tr ? "Everything" : "Everything that qualifies";
     $("tvCopy").textContent = tr ? "Copy entries" : "Copy A-grade";
@@ -558,6 +563,10 @@
     $("chartTf").addEventListener("change", (e) => { state.saved.chart.tf = e.target.value; save(); renderChart(); });
   }
   $("scanBtn").addEventListener("click", scan);
+  $("checkAt").max = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+  const syncAt = () => { $("checkAtClear").hidden = !$("checkAt").value; };
+  $("checkAt").addEventListener("input", syncAt);
+  $("checkAtClear").addEventListener("click", () => { $("checkAt").value = ""; syncAt(); });
   $("checkTf").innerHTML = G.PRESETS.map((p) => `<option ${p.entry === "4H" ? "selected" : ""}>${p.entry}</option>`).join("");
   $("checkForm").addEventListener("submit", checkChart);
   function setFilter(all) { state.saved.showAll = all; save(); $("showA").setAttribute("aria-pressed", String(!all)); $("showAll").setAttribute("aria-pressed", String(all)); render(); }

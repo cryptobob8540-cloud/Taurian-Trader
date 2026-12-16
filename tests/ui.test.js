@@ -27,10 +27,11 @@ const SYMS = { GOODUSDT: () => cleanCloses(), CHOPUSDT: () => choppyCloses() };
   const failures = [];
   for (const vp of [{ name: "desktop", width: 1400, height: 900 }, { name: "phone", width: 390, height: 844 }]) {
     const page = await browser.newPage({ viewport: vp });
-    const errs = []; page.on("pageerror", (e) => errs.push(e.message));
+    const errs = [], endSeen = []; page.on("pageerror", (e) => errs.push(e.message));
     await page.route("**/s3.tradingview.com/**", (r) => r.fulfill({ body: "" }));
     await page.route("https://api.bybit.com/**", (r) => {
       const u = new URL(r.request().url()), ep = u.pathname.split("/").pop(), q = u.searchParams;
+      if (ep === "kline" && q.get("end")) endSeen.push(+q.get("end"));
       let result;
       if (ep === "instruments-info") result = { list: Object.keys(SYMS).map((s) => ({ symbol: s, status: "Trading", contractType: "LinearPerpetual", quoteCoin: "USDT", priceFilter: { tickSize: "0.01" } })), nextPageCursor: "" };
       else if (ep === "tickers") result = { list: Object.keys(SYMS).map((s) => ({ symbol: s, turnover24h: "5000000" })) };
@@ -55,6 +56,13 @@ const SYMS = { GOODUSDT: () => cleanCloses(), CHOPUSDT: () => choppyCloses() };
     await page.waitForFunction(() => /Checked CHOPUSDT/.test(document.getElementById("progress").textContent), null, { timeout: 15000 });
     const d2 = await page.textContent("#detail");
     if (!/Not an alert/.test(d2)) failures.push(`${vp.name}: choppy check should say Not an alert`);
+    // v0.9.3: "As of" date on Check any chart fetches candles ending then (older examples)
+    if (endSeen.length) failures.push(`${vp.name}: end= sent without an As-of date`);
+    await page.fill("#checkAt", "2026-10-31T23:00"); await page.click("#checkForm button[type=submit]");
+    await page.waitForFunction(() => /Checked CHOPUSDT 4H as of/.test(document.getElementById("progress").textContent), null, { timeout: 15000 });
+    const want = await page.evaluate(() => new Date("2026-10-31T23:00").getTime());
+    if (!endSeen.length || endSeen.some((e) => e !== want)) failures.push(`${vp.name}: As-of check didn't fetch candles ending at the chosen time (${endSeen.slice(0, 3)} vs ${want})`);
+    await page.click("#checkAtClear"); if (await page.inputValue("#checkAt")) failures.push(`${vp.name}: Now button didn't clear the date`);
     await page.screenshot({ path: path.join(__dirname, `shot-${vp.name}.png`), fullPage: vp.name === "phone" });
     if (errs.length) failures.push(`${vp.name}: page errors: ${errs.join(" | ")}`);
     console.log(`${vp.name}: list = ${list.replace(/\s+/g, " ").trim().slice(0, 160)}`);
