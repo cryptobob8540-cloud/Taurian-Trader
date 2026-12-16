@@ -221,6 +221,14 @@
     let html = "";
     const filtered = s.results.filter((r) => g[r.status] && !passesFilters(r)).length;
     if (filtered) html += `<div class="note">${filtered} coin(s) hidden by the filters (history / turnover).</div>`;
+    // v0.9.6 (owner, 16 Dec, ANT): never hide a fresh signal silently — list entries/exits the filters removed, with why.
+    const hiddenSig = s.results.filter((r) => (r.status === "Entry" || r.status === "Exit") && !passesFilters(r));
+    if (hiddenSig.length) {
+      const o = state.saved.trendOpts, why = (r) => [o.minHistory && (r.historyDays || 0) < T.CFG.minHistory ? `${r.historyDays || 0} days of history` : "", (r.turnover || 0) < o.minTurnover ? `$${((r.turnover || 0) / 1e6).toFixed(1)}m turnover` : ""].filter(Boolean).join(", ");
+      html += `<details class="note" id="hiddenSignals"><summary>${hiddenSig.length} signal(s) hidden by the filters: ${hiddenSig.map((r) => esc(r.symbol.replace("USDT", "")) + (r.status === "Exit" ? " (exit)" : "")).join(", ")}</summary>
+        ${hiddenSig.map((r) => `<button class="row panel" data-sym="${esc(r.symbol)}"><div class="top"><span class="sym">${esc(r.symbol.replace("USDT", ""))} <span class="long">Long</span></span></div>
+          <div class="small">${trendBadge(r.status)}<span class="muted">hidden: ${esc(why(r))}</span></div></button>`).join("")}</details>`;
+    }
     if (!state.saved.showAll) { const hid = g["In trade"].length + g.Watch.length; if (hid) html += `<div class="note">${hid} in-trade and watch coins hidden. Switch to "Everything" to see them.</div>`; }
     for (const [k, title, cls] of shown) {
       html += `<div class="group-title ${cls}">${title} · ${g[k].length}</div>`;

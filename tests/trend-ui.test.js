@@ -41,6 +41,7 @@ function rows(closes) {
   let list = await page.textContent("#list");
   // default filters (1 year+ history, $10m turnover) hide these synthetic coins: 122 days, $5m turnover
   if (!/hidden by the filters/.test(list)) failures.push("filters should hide short-history coins: " + list.replace(/\s+/g, " ").slice(0, 200));
+  if (!/signal\(s\) hidden by the filters: BRK/.test(list)) failures.push("a filtered-out entry should still be named: " + list.replace(/\s+/g, " ").slice(0, 300));
   await page.click("#optHist"); await page.selectOption("#optTurn", "0");
   list = await page.textContent("#list");
   if (!/Enter long at next open · 1/.test(list) || !/BRK/.test(list)) failures.push("BRK should be the one entry: " + list.replace(/\s+/g, " ").slice(0, 300));
