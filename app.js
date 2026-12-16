@@ -97,6 +97,7 @@
           let keep = false;
           const all = presets.map((p) => G.evaluate(m.symbol, p, data));
           G.markAgainst(all);
+          G.markCleanerTf(all);
           for (const r of all) {
             if (r.trending) trending[r.direction]++;
             if (r.alert) { r.turnover = m.turnover; r.tick = m.tick; r.dataNow = raw.now; results.push(r); keep = true; }
@@ -272,6 +273,16 @@
 
   // ---------- Rendering ----------
   function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  // v0.9 cleaner-timeframe flag (flag only: grading and sorting unchanged)
+  function cleanerHtml(a) {
+    if (!a.respectAll?.length) return "";
+    const line = (x) => `${x.tf}: ${x.rejected} of ${x.touches} zone touches bounced${x.inside ? `, ${x.inside} closed inside` : ""}${x.through ? `, ${x.through} closed through the 20 EMA` : ""}${x.eligible ? "" : x.touches < G.CFG.respectMinTouches ? " (too few touches)" : " (own trend not passing)"}`;
+    const c = a.cleaner;
+    const head = c
+      ? `<p class="cleaner"><b>↗ Trade the ${esc(c.tf)}?</b> Price is respecting the cradle zone more cleanly there.${c.contextOk ? "" : ` Its higher-timeframe context isn't confirming yet, so it isn't alerting on ${esc(c.tf)}.`}${c.stage ? ` ${esc(c.tf)} is ${esc(c.stage.toLowerCase())}.` : ""}</p>`
+      : `<p class="small muted">Zone respect: ${esc(a.entry)} is the cleanest nearby timeframe.</p>`;
+    return `${head}<details class="small muted"><summary>Zone respect by timeframe</summary>${a.respectAll.map((x) => `<div${x.tf === a.entry ? ' style="color:var(--text)"' : ""}>${esc(line(x))}</div>`).join("")}</details>`;
+  }
   function stageBadge(s) { const c = s === "In the zone" ? "b-zone" : s === "Approaching" ? "b-appr" : s === "Through the zone" ? "b-thru" : "b-off"; return `<span class="badge ${c}">${esc(s)}</span>`; }
   function countdown(t) { const ms = t - Date.now(); if (ms <= 0) return "now"; const h = Math.floor(ms / 36e5), m = Math.floor(ms / 6e4) % 60; return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; }
   const BONUS_NAMES = { buildUp: "Lower-TF build-up", round: "Round number", marketAsOne: "Market as one", repeating: "Repeating pattern", backupZone: "Backup in zone" };
@@ -314,6 +325,7 @@
           <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
           <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
           <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>${dirTag(x)}`).join(" ")}</div>
+          ${list.some((x) => x.cleaner) ? `<div class="small cleaner">↗ ${list.filter((x) => x.cleaner).map((x) => `Cleaner on ${x.cleaner.tf} (${x.entry} alert)`).join(" · ")}</div>` : ""}
           ${list.some((x) => x.against) ? `<div class="small err">⚠ ${list.filter((x) => x.against).map((x) => `${x.entry} ${x.direction.toLowerCase()} is against the ${x.against} trend`).join(" · ")}</div>` : ""}
           <div class="small muted">${Object.entries(a.bonuses).filter(([, v]) => v.met).map(([k]) => `<span class="bonus-on">+ ${BONUS_NAMES[k]}</span>`).join(" · ") || "No bonuses"}${a.stale ? " · from earlier scan" : ""}</div>
         </button>`;
@@ -353,6 +365,7 @@
       <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction || ""}</span>${a.grade ? ` · <span class="${a.grade === "A-grade" ? "grade-a" : ""}">${esc(a.grade)}</span>` : ""}${sel.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
       <div class="small muted">Entry ${a.entry} · Backup ${a.backup} · Context ${a.context}${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
       ${verdict}
+      ${cleanerHtml(a)}
       ${a.against ? `<p class="err small">⚠ Against the ${esc(a.against)} trend. Higher timeframes are usually the stronger trend; check that chart first.</p>` : ""}
       ${a.stage ? `<p>${stageBadge(a.stage)} ${esc(a.stageDetail)}. Next ${a.entry} close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
       ${a.persist ? `<div class="small">Quality score <b class="${a.grade === "A-grade" ? "grade-a" : ""}">${G.qualityScore(a).toFixed(1)}</b> <span class="muted">(trend ${G.trendScore(a).toFixed(1)} / 10 + bonuses ${G.bonusScore(a)} / 8; ranks setups on the same timeframe and stage)</span></div>` : ""}
@@ -402,9 +415,12 @@
     const p = G.PRESETS.find((x) => x.entry === $("checkTf").value);
     $("progress").textContent = `Checking ${sym} ${p.entry}…`;
     try {
-      const ivs = G.nativeNeeds([p.entry, p.backup, p.context]);
+      const ms = G.TF[p.entry].ms, near = G.PRESETS.filter((x) => G.TF[x.entry].ms <= ms * 2 && G.TF[x.entry].ms >= ms / 2);
+      const ivs = G.nativeNeeds([...new Set(near.flatMap((x) => [x.entry, x.backup, x.context]))]);
       const raw = await fetchNative(sym, ivs, undefined);
-      const r = G.evaluate(sym, p, { now: raw.now, native: parseAll(raw.rows, raw.now) });
+      const data = { now: raw.now, native: parseAll(raw.rows, raw.now) };
+      const r = G.evaluate(sym, p, data);
+      try { G.markCleanerTf([r, ...near.filter((x) => x !== p).map((x) => G.evaluate(sym, x, data))]); } catch { /* flag is optional */ }
       r.dataNow = raw.now;
       try { const ins = await bybit(`instruments-info?category=linear&symbol=${sym}`); r.tick = +ins.result.list[0].priceFilter.tickSize; } catch { /* tick unknown: order left out */ }
       state.rawCache.set(sym, raw);

@@ -21,6 +21,7 @@
     overshootTypical: 1.0,   // a return that closes this far past the far EMA counts as an overshoot
     shockRangeTypical: 4,    // candle range >= N typical with a big wick = shock candle
     freakRangeTypical: 4,    // candle range >= N typical, any shape, against the trend or given straight back = freak candle
+    respectWindow: 40, respectMinTouches: 10, respectMargin: 0.08, // cleaner-timeframe flag (16 Dec)
     settledSwings: 2,        // spikes before the trend are ignored only after this many more clean swings
     wildLook: 20, wildRangeTypical: 3, wildCount: 3, // HEI 8H (13 Dec): ≥3 candles ≥3× normal in the last 20 = wild swings
     roundTolTypical: 1,      // round number must be within N typical candles of the pullback
@@ -556,7 +557,9 @@
     const long = e10[last] > e20[last];
     res.direction = long ? "Long" : "Short";
     SHORT = !long;
-    try { return evaluateDirected(res, preset, raw, long); } finally { SHORT = false; }
+    try { evaluateDirected(res, preset, raw, long); } finally { SHORT = false; }
+    try { res.respect = zoneRespect(raw.entry.filter((b) => b.closed), long); } catch { /* not enough data */ }
+    return res;
   }
   function evaluateDirected(res, preset, raw, long) {
     const M = (bars) => (long ? bars : mirror(bars));
@@ -651,6 +654,42 @@
       || (STAGE_ORDER[a.stage] ?? 9) - (STAGE_ORDER[b.stage] ?? 9) || qualityScore(b) - qualityScore(a);
   }
   // results = every preset's result for ONE symbol. Marks alerts that go against a higher entry TF trending the other way.
+  // v0.9 (owner, 16 Dec, ARX/RE 2H → 4H): "whatever TF has the cleaner structure, with price coming into and out
+  // of the cradle zone and bouncing off it, is the time frame." Measured on the entry TF's own candles in the trend
+  // (EMAs in order, last ≤ 40 candles): a candle whose wick reaches the zone (within 0.15 typical of the 10 EMA) and
+  // closes back on the trend side of the 10 EMA = rejected (respected); closing inside the zone = not; closing
+  // through the 20 EMA = the zone failed, counted twice. Score = (rejected + 1) / (touches + through + 2), so a
+  // few lucky touches can't win.
+  function zoneRespect(closed, long, maxN = CFG.respectWindow) {
+    const C = long ? closed : mirror(closed), n = C.length - 1;
+    if (n < 30) return null;
+    const cl = C.map((b) => b.c), e10 = ema(cl, 10), e20 = ema(cl, 20), typ = typicalRange(C);
+    let age = 0; for (let i = n; i >= 0 && e10[i] > e20[i]; i--) age++;
+    const from = Math.max(20, n - Math.min(age, maxN) + 1), N = n - from + 1;
+    let touches = 0, rejected = 0, inside = 0, through = 0;
+    for (let i = from; i <= n; i++) {
+      if (!(C[i].l <= e10[i] + 0.15 * typ)) continue;
+      touches++;
+      if (C[i].c >= e10[i]) rejected++; else if (C[i].c >= e20[i]) inside++; else through++;
+    }
+    return { candles: N, touches, rejected, inside, through, score: +((rejected + 1) / (touches + through + 2)).toFixed(3) };
+  }
+  // Flag an alert when another scanned timeframe of the same coin and direction respects the zone clearly better.
+  // Candidates: that timeframe's own trend checks pass (entryTrend) and ≥ CFG.respectMinTouches zone touches.
+  // The candidate's higher-TF context may not be confirming yet (ARX/RE 4H: Daily still sideways) — shown, not hidden.
+  function markCleanerTf(results) {
+    for (const r of results) {
+      if (!r.alert) continue;
+      // "off by only a little bit": compare timeframes within 2× either way (2H ↔ 1H, 3H, 4H)
+      const ms = TF[r.entry].ms;
+      const peers = results.filter((o) => o.direction === r.direction && o.respect && TF[o.entry].ms <= ms * 2 && TF[o.entry].ms >= ms / 2);
+      r.respectAll = peers.sort((a, b) => TF[a.entry].ms - TF[b.entry].ms)
+        .map((o) => ({ tf: o.entry, ...o.respect, eligible: !!o.entryTrend && o.respect.touches >= CFG.respectMinTouches, contextOk: !!o.trending, stage: o.stage || null, grade: o.grade || null }));
+      const mine = r.respect;
+      const best = r.respectAll.filter((x) => x.eligible).sort((a, b) => b.score - a.score)[0];
+      r.cleaner = mine && best && best.tf !== r.entry && best.score >= mine.score + CFG.respectMargin ? best : null;
+    }
+  }
   function markAgainst(results) {
     for (const r of results) {
       if (!r.alert) continue;
@@ -669,6 +708,6 @@
   function trim(x) { return Number(x.toPrecision(8)).toString(); }
   function pct(x) { return `${Math.round(x * 100)}%`; }
 
-  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, pullbackExtreme, repeatingBonus, buildUpLong, evaluate, evaluateBars, evaluateBuildUp, applyMarketAsOne, bonusScore, trendScore, qualityScore, sortAlerts, markAgainst };
+  const API = { CFG, LIQ, ALERT_STAGES, liquidity, TF, PRESETS, FETCH_LIMIT, nativeNeeds, parseBybit, aggregate, barsFor, mirror, ema, macdLine, median, typicalRange, swings, structureLong, convergenceLong, trendCheck, stage, quality, roundNumberBonus, pullbackExtreme, repeatingBonus, buildUpLong, evaluate, evaluateBars, evaluateBuildUp, zoneRespect, markCleanerTf, applyMarketAsOne, bonusScore, trendScore, qualityScore, sortAlerts, markAgainst };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPEngine = API;
 })(typeof self !== "undefined" ? self : this);
