@@ -252,7 +252,7 @@
       ${a.preview ? `<p class="err small">⏳ ${esc(a.preview)}</p>` : ""}
       ${a.nextClose ? `<p class="small">Next daily close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
       ${a.plan ? `<h3 class="group-title">Plan (original's rules)</h3><ul class="small">
-        <li>Entry: market buy at the next daily open (≈ ${fp(a.plan.entry)})</li>
+        <li>${a.fillOpen ? `Entry: today's daily open (11am Melbourne) = <b>${fp(a.fillOpen)}</b> — the price TradingView's Enter Long uses. Live price now ${fp(a.price)}.` : `Entry: market buy at the next daily open (≈ ${fp(a.plan.entry)})`}</li>
         ${a.plan.tp ? `<li>Take profit: limit order at +100% ≈ <b>${fp(a.plan.tp)}</b> (always placed in the original)</li>` : `<li>Take profit: off — ride the trend until the 20-day closing-low exit</li>`}
         <li>Exit: on a daily close below the 20-day closing low (now ${fp(a.exitLevel)}; it rises as the trend runs)</li>
         <li class="muted">20% reference stop ≈ ${fp(a.plan.refStop)}: drawn only; the original didn't place it</li>

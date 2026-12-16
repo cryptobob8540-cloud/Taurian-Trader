@@ -89,13 +89,19 @@
     const brkLvlToday = maxPrev(cPrev, closed.length - 1, cfg.breakoutLen), exitLvlToday = minPrev(cPrev, closed.length - 1, cfg.exitLen);
     const pct = (a, b) => `${((a / b - 1) * 100).toFixed(1)}%`;
 
+    // v0.9.5: the signal is judged on the last CLOSED candle and fills at the following open. Once the new daily
+    // candle has started (11am Melbourne), that open has already happened: it's the forming candle's open,
+    // which is where TradingView draws its Enter Long / Exit label.
+    const sigDay = dateStr(last.t), when = live ? `today's open (${dateStr(live.t)}, 11am Melbourne) at ${fmt(live.o)}` : "the next daily open";
+    res.fillOpen = live ? live.o : null;
     if (r.pendEntry) {
       res.status = "Entry"; res.alert = true;
-      res.statusDetail = "Daily close made a new 40-day closing high above the 50-day SMA. Original rule: buy at the next daily open.";
-      res.plan = { entry: last.c, tp: cfg.tpPct ? last.c * (1 + cfg.tpPct / 100) : null, refStop: last.c * (1 - cfg.refStopPct / 100), note: "Entry price is the next open; levels shown from today's close." };
+      res.statusDetail = `The ${sigDay} daily close made a new 40-day closing high above the 50-day SMA. Original rule: buy at ${when}.`;
+      const ep = live ? live.o : last.c;
+      res.plan = { entry: ep, tp: cfg.tpPct ? ep * (1 + cfg.tpPct / 100) : null, refStop: ep * (1 - cfg.refStopPct / 100), note: live ? "Levels from today's open (the fill price)." : "Levels from today's close; the real fill is the next open." };
     } else if (r.pos && r.pendExit) {
       res.status = "Exit"; res.alert = true;
-      res.statusDetail = "Daily close fell to a new 20-day closing low. Original rule: sell at the next daily open.";
+      res.statusDetail = `The ${sigDay} daily close fell to a new 20-day closing low. Original rule: sell at ${when}.`;
     } else if (r.pos) {
       res.status = "In trade";
       res.statusDetail = `Long since ${dateStr(r.pos.entryT)} at ${fmt(r.pos.entry)}.`;

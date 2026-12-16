@@ -86,8 +86,15 @@
         if (t.entryIdx >= from && t.entryIdx < to) { const b = d.bars[t.entryIdx], x = X(t.entryIdx), y = Y(b.l) + 6; arrow(x, y, true, COL.markUp); ctx.fillStyle = COL.textHi; ctx.fillText("Long " + fmt(t.entry), x, y + 22); }
         if (!t.open && t.exitIdx >= from && t.exitIdx < to) { const b = d.bars[t.exitIdx], x = X(t.exitIdx), y = Y(b.h) - 6; arrow(x, y, false, COL.markDn); ctx.fillStyle = t.ret >= 0 ? COL.up : COL.down; ctx.fillText(`${t.why.startsWith("Take") ? "TP" : "Exit"} ${t.ret >= 0 ? "+" : ""}${(t.ret * 100).toFixed(1)}%`, x, y - 16); }
       }
-      if (d.pendEntry) { const i = n - 1; if (i >= from && i < to) { const x = X(i) + slot, y = Y(d.bars[i].l) + 6; arrow(x, y, true, COL.entry); ctx.fillStyle = COL.entry; ctx.fillText("Buy next open", x, y + 22); } }
-      if (d.pendExit) { const i = n - 1; if (i >= from && i < to) { const x = X(i) + slot, y = Y(d.bars[i].h) - 6; arrow(x, y, false, COL.markDn); ctx.fillStyle = COL.markDn; ctx.fillText("Sell next open", x, y - 16); } }
+      // v0.9.5: a signal from the last closed candle fills at the next open. If today's candle has started, mark it
+      // on today's candle at its open (same bar TradingView labels); otherwise one slot to the right.
+      const liveNow = !d.bars[n - 1].closed, fi = liveNow ? n - 1 : n, fx = liveNow ? X(n - 1) : X(n - 1) + slot;
+      if ((d.pendEntry || d.pendExit) && fi - (liveNow ? 0 : 1) >= from && fi - (liveNow ? 0 : 1) < to) {
+        const ref = d.bars[n - 1], ent = d.pendEntry;
+        const y = ent ? Y(ref.l) + 6 : Y(ref.h) - 6, txt = liveNow ? `${ent ? "Buy" : "Sell"} @ today's open ${fmt(ref.o)}` : `${ent ? "Buy" : "Sell"} next open`;
+        arrow(fx, y, ent, ent ? COL.entry : COL.markDn); ctx.fillStyle = ent ? COL.entry : COL.markDn; ctx.textAlign = "right"; { const ty = ent ? y + 22 : y - 16, tw = ctx.measureText(txt).width; ctx.fillStyle = "rgba(20,20,40,0.88)"; ctx.fillRect(fx + 8 - tw - 4, ty - 11, tw + 6, 15); ctx.fillStyle = ent ? COL.entry : COL.markDn; ctx.fillText(txt, fx + 6, ty); } ctx.textAlign = "center";
+        if (liveNow) { ctx.strokeStyle = ent ? COL.entry : COL.markDn; ctx.setLineDash([2, 3]); line(fx - slot, Y(ref.o), plotW, Y(ref.o)); ctx.setLineDash([]); }
+      }
       ctx.textAlign = "left";
       ctx.restore();
 
