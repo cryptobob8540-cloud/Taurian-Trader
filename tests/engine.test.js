@@ -211,5 +211,16 @@ console.log("Cleaner timeframe flag (owner, 16 Dec: ARX/RE 2H vs 4H; same rules 
   });
 }
 
+console.log("Owner's good-trend examples (16 Dec, as-of exports)");
+{
+  const fs = require("fs"), path = require("path");
+  const IVMS = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
+  const ev = (file) => { const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", file))); const native = {}; for (const iv in d.bybitRows) if (IVMS[iv]) native[iv] = G.parseBybit(d.bybitRows[iv], IVMS[iv], d.now); return G.evaluate(d.symbol, G.PRESETS.find((p) => p.entry === d.entry), { native, now: d.now }); };
+  t("TNSR 2H (19 Oct): near-equal highs in a tidy sideways patch don't restart the trend, so the 12 Oct top spike is ignored → A-grade", () => {
+    const r = ev("TNSRUSDT_2H_asof_2026-10-19-13-00.json"); eq(r.grade, "A-grade"); eq(r.alert, true);
+  });
+  t("LTC 2H (25 Oct, owner's clean trend) is an A-grade short", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.direction, "Short"); eq(r.grade, "A-grade"); });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

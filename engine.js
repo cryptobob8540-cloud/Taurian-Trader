@@ -22,6 +22,7 @@
     shockRangeTypical: 4,    // candle range >= N typical with a big wick = shock candle
     freakRangeTypical: 4,    // candle range >= N typical, any shape, against the trend or given straight back = freak candle
     respectWindow: 40, respectMinTouches: 10, respectMargin: 0.08, // cleaner-timeframe flag (16 Dec)
+    chainTolTypical: 0.25,   // erratic window: highs/lows this close (× typical) count as the same level (TNSR 2H)
     settledSwings: 2,        // spikes before the trend are ignored only after this many more clean swings
     wildLook: 20, wildRangeTypical: 3, wildCount: 3, // HEI 8H (13 Dec): ≥3 candles ≥3× normal in the last 20 = wild swings
     roundTolTypical: 1,      // round number must be within N typical candles of the pullback
@@ -411,7 +412,9 @@
     // low (swing high on a short) that starts the current chain of higher lows (lower highs). Whatever happened
     // before, e.g. a pump that topped out and started the downtrend, doesn't count.
     const chainLows = (sw || []).filter((s) => s.type === "L");
-    let c0 = chainLows.length - 1; while (c0 > 0 && chainLows[c0 - 1].p < chainLows[c0].p) c0--;
+    // v0.9.4 (owner, 16 Dec, TNSR 2H): a "higher" high within CFG.chainTolTypical of the one before is the same
+    // level in a tidy sideways patch, not a break of the chain of lower highs.
+    let c0 = chainLows.length - 1; while (c0 > 0 && chainLows[c0 - 1].p < chainLows[c0].p + CFG.chainTolTypical * typH) c0--;
     // v0.6.2 (owner, 13 Dec, HEI 8H): only forgive what came before once the trend has settled — at least
     // CFG.settledSwings more higher lows (lower highs on a short) after the chain's start. Otherwise look back 120.
     const settled = chainLows.length && chainLows.length - 1 - c0 >= CFG.settledSwings;
