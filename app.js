@@ -288,6 +288,8 @@
     const c = a.cleaner, wk = a.weaker;
     const head = wk
       ? `<p class="small"><b>Hidden from the list.</b> The ${esc(wk.tf)} respects the cradle zone more cleanly, but it isn't passing your rules yet${wk.contextOk ? "" : " (its backup/context isn't confirming)"}. Not one of the best setups right now.</p>`
+      : c && !state.selected?.checked && hiddenFor(a, state.saved.scan?.alerts || [])
+      ? `<p class="small"><b>Listed on the ${esc(c.tf)} instead.</b> Price respects the cradle zone more cleanly there and it passes all your rules there too, so the ${esc(c.tf)} is the one in your list.</p>`
       : c
       ? `<p class="cleaner"><b>↗ Trade the ${esc(c.tf)}?</b> Price is respecting the cradle zone more cleanly there, and it passes all your rules there too (backup, context, grade).${c.stage ? ` ${esc(c.tf)} is ${esc(c.stage.toLowerCase())}.` : ""}</p>`
       : `<p class="small muted">Zone respect: ${esc(a.entry)} is the cleanest nearby timeframe.</p>`;
@@ -297,10 +299,19 @@
   function countdown(t) { const ms = t - Date.now(); if (ms <= 0) return "now"; const h = Math.floor(ms / 36e5), m = Math.floor(ms / 6e4) % 60; return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; }
   const BONUS_NAMES = { buildUp: "Lower-TF build-up", round: "Round number", marketAsOne: "Market as one", repeating: "Repeating pattern", backupZone: "Backup in zone" };
 
+  // v0.9.7 (owner, 17 Dec, COIN/CONL): "I want the scan to just flag it on the clean TF". An alert is hidden when a
+  // nearby timeframe is cleaner but not valid (weaker, v0.9.2), or cleaner AND a valid alert in this scan (cleaner):
+  // then only the cleaner timeframe is listed.
+  function hiddenFor(a, all) {
+    if (a.weaker) return true;
+    return !!a.cleaner && all.some((o) => o !== a && o.symbol === a.symbol && o.direction === a.direction && o.entry === a.cleaner.tf && !o.weaker);
+  }
+  function pickedOver(a, all) { return all.filter((o) => o.symbol === a.symbol && o.direction === a.direction && o.cleaner && o.cleaner.tf === a.entry && !o.weaker).map((o) => o.entry); }
+
   // The list's grouping and order, shared by the list and the TradingView export.
   function groupScan(s) {
     const bySymbol = new Map();
-    for (const a of [...s.alerts].filter((x) => !x.weaker).sort(G.sortAlerts)) { if (!bySymbol.has(a.symbol)) bySymbol.set(a.symbol, []); bySymbol.get(a.symbol).push(a); }
+    for (const a of [...s.alerts].filter((x) => !hiddenFor(x, s.alerts)).sort(G.sortAlerts)) { if (!bySymbol.has(a.symbol)) bySymbol.set(a.symbol, []); bySymbol.get(a.symbol).push(a); }
     const groups = { "A-grade": [], "Be aware": [] };
     for (const [sym, list] of bySymbol) groups[list.some((a) => a.grade === "A-grade") ? "A-grade" : "Be aware"].push([sym, list]);
     return groups;
@@ -314,7 +325,8 @@
           <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
           <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>${dirTag(x)}`).join(" ")}</div>
           ${list.some((x) => x.weaker) ? `<div class="small muted">${list.filter((x) => x.weaker).map((x) => `${x.entry}: cleaner on ${x.weaker.tf}, which isn't passing your rules yet`).join(" · ")}</div>` : ""}
-          ${list.some((x) => x.cleaner) ? `<div class="small cleaner">↗ ${list.filter((x) => x.cleaner).map((x) => `Cleaner on ${x.cleaner.tf} (${x.entry} alert)`).join(" · ")}</div>` : ""}
+          ${list.some((x) => x.cleaner) ? `<div class="small cleaner">↗ ${list.filter((x) => x.cleaner).map((x) => `${x.entry}: listed on the ${x.cleaner.tf} instead (cleaner there)`).join(" · ")}</div>` : ""}
+          ${list.some((x) => pickedOver(x, state.saved.scan?.alerts || []).length) ? `<div class="small cleaner">✓ ${list.filter((x) => pickedOver(x, state.saved.scan?.alerts || []).length).map((x) => `Cleanest timeframe: ${x.entry} (picked over ${pickedOver(x, state.saved.scan.alerts).join(", ")})`).join(" · ")}</div>` : ""}
           ${list.some((x) => x.against) ? `<div class="small err">⚠ ${list.filter((x) => x.against).map((x) => `${x.entry} ${x.direction.toLowerCase()} is against the ${x.against} trend`).join(" · ")}</div>` : ""}
           <div class="small muted">${Object.entries(a.bonuses).filter(([, v]) => v.met).map(([k]) => `<span class="bonus-on">+ ${BONUS_NAMES[k]}</span>`).join(" · ") || "No bonuses"}${a.stale ? " · from earlier scan" : ""}</div>
         </button>`;
@@ -324,7 +336,7 @@
     if (isTrend()) return renderTrend();
     const s = state.saved.scan;
     if (!s) { $("stats").hidden = true; $("summary").textContent = "Press Scan market. Scans run only while this page is open."; $("errors").innerHTML = ""; $("list").innerHTML = ""; return; }
-    const visible = s.alerts.filter((a) => !a.weaker), hiddenTf = s.alerts.filter((a) => a.weaker);
+    const visible = s.alerts.filter((a) => !hiddenFor(a, s.alerts)), hiddenTf = s.alerts.filter((a) => hiddenFor(a, s.alerts));
     const longA = visible.filter((a) => a.direction === "Long").length, shortA = visible.length - longA;
     $("stats").hidden = false;
     $("stats").innerHTML = `<div class="stat"><div class="lbl">Markets scanned</div><div class="val cyan">${s.checked}</div></div>
@@ -350,7 +362,7 @@
       const bySym = new Map();
       for (const a of [...hiddenTf].sort(G.sortAlerts)) { if (!bySym.has(a.symbol)) bySym.set(a.symbol, []); bySym.get(a.symbol).push(a); }
       html += `<details class="hidden-tf"${state.hiddenOpen ? " open" : ""}><summary class="group-title">Hidden: cleaner on another timeframe · ${hiddenTf.length}</summary>
-        <div class="small muted" style="margin:4px 0 8px">A nearby timeframe respects the zone better but doesn't pass your rules yet, so these aren't among the best setups.</div>
+        <div class="small muted" style="margin:4px 0 8px">A nearby timeframe respects the zone better. If that timeframe passes your rules it's listed above instead; if not, these aren't among the best setups yet.</div>
         ${[...bySym].map(([sym, list]) => rowHtml(sym, list)).join("")}</details>`;
     }
     $("list").innerHTML = html;
