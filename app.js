@@ -483,10 +483,23 @@
 
   function fmtP(x) { return Number(x.toPrecision(6)).toString(); }
 
-  function exportCandles(a) {
-    const raw = state.rawCache.get(a.symbol);
+  // v0.9.9 (owner, 18 Dec: "its not letting me export"): candles are only kept in memory, so after a refresh the
+  // export re-downloads them from Bybit ending at the alert's data time (as the scanner saw them; refetched: true).
+  async function exportCandles(a) {
+    let raw = state.rawCache.get(a.symbol);
+    if (!raw && !state.selected?.trend && a.entry && a.dataNow) {
+      try {
+        alertNote(`Downloading ${a.symbol} candles as of the scan…`);
+        const end = Math.min(a.dataNow, Date.now());
+        const ms = G.TF[a.entry].ms, near = G.PRESETS.filter((x) => G.TF[x.entry].ms <= ms * 2 && G.TF[x.entry].ms >= ms / 2);
+        raw = await fetchNative(a.symbol, G.nativeNeeds([...new Set([a.entry, a.backup, a.context, ...near.flatMap((x) => [x.entry, x.backup, x.context])])]), undefined, `&end=${end}`);
+        raw.now = end; raw.refetched = true; if (a.asOf) raw.asOf = a.asOf;
+        state.rawCache.set(a.symbol, raw);
+        alertNote(`Exported ${a.symbol} ${a.entry} candles as of the scan`);
+      } catch (e) { alertNote(`Couldn't download the candles: ${e.message}`); return; }
+    }
     if (!raw) { alertNote("Candles are kept only for the latest scan in this tab. Run a scan, then export."); return; }
-    const blob = new Blob([JSON.stringify({ symbol: a.symbol, entry: a.entry, backup: a.backup, context: a.context, now: raw.now, asOf: raw.asOf || null, exportedAt: new Date().toISOString(), result: slim(a), bybitRows: raw.rows })], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ symbol: a.symbol, entry: a.entry, backup: a.backup, context: a.context, now: raw.now, asOf: raw.asOf || null, refetched: !!raw.refetched, exportedAt: new Date().toISOString(), result: slim(a), bybitRows: raw.rows })], { type: "application/json" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob); link.download = `${a.symbol}_${a.entry}_${raw.asOf ? "asof_" : ""}${new Date(raw.asOf || Date.now()).toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
     document.body.appendChild(link); link.click(); link.remove();
