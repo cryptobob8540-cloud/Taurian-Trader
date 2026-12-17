@@ -156,9 +156,9 @@ t("Daily entry tolerates a little thin low-TF trading (R40)", () => eq(G.liquidi
 
 console.log("Timeframes");
 t("15m is switched on by default", () => eq(G.PRESETS.find((p) => p.entry === "15m").on, true));
-t("16H sorts after Daily for the same symbol and grade (R54/R56)", () => {
+t("smaller timeframes sort first (owner, 18 Dec): 16H before Daily", () => {
   const a = { entry: "16H", grade: "A-grade", stage: "In the zone", bonuses: {} }, b = { entry: "Daily", grade: "A-grade", stage: "Approaching", bonuses: {} };
-  eq([a, b].sort(G.sortAlerts)[0].entry, "Daily");
+  eq([a, b].sort(G.sortAlerts)[0].entry, "16H");
 });
 t("1H long against a trending 12H short is flagged and sorted after a same-grade alert (EDGE, 10 Dec)", () => {
   const mk = (entry, direction, alert) => ({ entry, direction, alert, entryTrend: true, grade: "A-grade", stage: "In the zone", bonuses: {} });
@@ -170,8 +170,8 @@ t("1H long against a trending 12H short is flagged and sorted after a same-grade
 t("sort order: Approaching before Through the zone; 16H/2D not pushed down; quality breaks ties (owner, 10 Dec)", () => {
   const mk = (entry, stage, age, cycles) => ({ entry, stage, grade: "A-grade", bonuses: {}, persist: { age, side60: 0.9, slope30: 0.9, cycles } });
   eq([mk("4H", "Through the zone", 80, 2), mk("4H", "Approaching", 80, 2)].sort(G.sortAlerts)[0].stage, "Approaching");
-  eq([mk("4H", "In the zone", 80, 2), mk("2D", "In the zone", 40, 1)].sort(G.sortAlerts)[0].entry, "2D");
-  eq([mk("16H", "In the zone", 30, 1), mk("12H", "In the zone", 90, 3)].sort(G.sortAlerts)[0].entry, "16H");
+  eq([mk("4H", "In the zone", 80, 2), mk("2D", "In the zone", 40, 1)].sort(G.sortAlerts)[0].entry, "4H");
+  eq([mk("16H", "In the zone", 30, 1), mk("12H", "In the zone", 90, 3)].sort(G.sortAlerts)[0].entry, "12H");
   const s = [mk("12H", "In the zone", 35, 1), mk("12H", "In the zone", 95, 3)].sort(G.sortAlerts);
   eq(s[0].persist.age, 95);
 });

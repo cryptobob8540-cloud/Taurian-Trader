@@ -653,7 +653,7 @@
   // (16H/2D no longer pushed down, v0.5.3); stage; then the quality score.
   function sortAlerts(a, b) {
     return (a.grade === "A-grade" ? 0 : 1) - (b.grade === "A-grade" ? 0 : 1) || (a.against ? 1 : 0) - (b.against ? 1 : 0)
-      || TF[b.entry].ms - TF[a.entry].ms
+      || TF[a.entry].ms - TF[b.entry].ms // v0.9.8 (owner, 18 Dec): smaller timeframes first
       || (STAGE_ORDER[a.stage] ?? 9) - (STAGE_ORDER[b.stage] ?? 9) || qualityScore(b) - qualityScore(a);
   }
   // results = every preset's result for ONE symbol. Marks alerts that go against a higher entry TF trending the other way.
