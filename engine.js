@@ -21,7 +21,7 @@
     overshootTypical: 1.0,   // a return that closes this far past the far EMA counts as an overshoot
     shockRangeTypical: 4,    // candle range >= N typical with a big wick = shock candle
     freakRangeTypical: 4,    // candle range >= N typical, any shape, against the trend or given straight back = freak candle
-    respectWindow: 40, respectMinTouches: 10, respectMargin: 0.08, // cleaner-timeframe flag (16 Dec)
+    respectWindow: 40, respectMinTouches: 10, respectMargin: 0.08, respectMarginSwitch: 0.05, // cleaner-timeframe flag (16 Dec)
     chainTolTypical: 0.25,   // erratic window: highs/lows this close (× typical) count as the same level (TNSR 2H)
     settledSwings: 2,        // spikes before the trend are ignored only after this many more clean swings
     wildLook: 20, wildRangeTypical: 3, wildCount: 3, // HEI 8H (13 Dec): ≥3 candles ≥3× normal in the last 20 = wild swings
@@ -691,7 +691,10 @@
         .map((o) => ({ tf: o.entry, ...o.respect, eligible: !!o.alert && o.respect.touches >= CFG.respectMinTouches, contextOk: !!o.trending, isAlert: !!o.alert, ownTrend: !!o.entryTrend, stage: o.stage || null, grade: o.grade || null }));
       const mine = r.respect;
       const best = r.respectAll.filter((x) => x.eligible).sort((a, b) => b.score - a.score)[0];
-      r.cleaner = mine && best && best.tf !== r.entry && best.score >= mine.score + CFG.respectMargin ? best : null;
+      // v0.9.10 (owner, 18 Dec, ZEC 6H → 8H, 0.593 vs 0.667): switching between two VALID alerts uses a smaller
+      // margin (respectMarginSwitch) — you still see the setup, just on the cleaner TF. Hiding (below) keeps the
+      // bigger margin, since a 0.05 margin would have hidden ZEC 6H on 16 Dec, which the owner marked Valid.
+      r.cleaner = mine && best && best.tf !== r.entry && best.score >= mine.score + CFG.respectMarginSwitch ? best : null;
       // v0.9.2 (owner, 16 Dec: "yeah hide them. Its just noise"): a nearby timeframe with its own trend in place
       // respects the zone clearly better but isn't a full alert by the rules → this alert is marked to be hidden.
       const rival = r.cleaner ? null : r.respectAll

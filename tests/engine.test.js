@@ -222,5 +222,18 @@ console.log("Owner's good-trend examples (16 Dec, as-of exports)");
   t("LTC 2H (25 Oct, owner's clean trend) is an A-grade short", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.direction, "Short"); eq(r.grade, "A-grade"); });
 }
 
+console.log("Cleaner timeframe between two valid alerts (owner, 18 Dec: ZEC 6H is messy in one area, the 8H is the trade)");
+{
+  const fs = require("fs"), path = require("path");
+  const IVMS = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
+  t("ZEC 6H is listed on the 8H instead (0.593 vs 0.667, both valid A-grade alerts)", () => {
+    const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ZECUSDT_6H_2026-12-18-00-54.json")));
+    const native = {}; for (const iv in d.bybitRows) if (IVMS[iv]) native[iv] = G.parseBybit(d.bybitRows[iv], IVMS[iv], d.now);
+    const all = G.PRESETS.filter((p) => ["3H", "4H", "6H", "8H", "12H"].includes(p.entry)).map((p) => G.evaluate(d.symbol, p, { native, now: d.now }));
+    G.markCleanerTf(all); const r = all.find((x) => x.entry === "6H");
+    eq(r.alert, true); eq(r.cleaner && r.cleaner.tf, "8H"); eq(r.weaker, null);
+  });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
