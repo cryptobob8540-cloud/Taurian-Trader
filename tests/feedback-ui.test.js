@@ -10,7 +10,7 @@ const http = require("http");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json" };
 const server = http.createServer((req, res) => { const p = path.join(root, decodeURIComponent(req.url.split("?")[0]).replace(/^\/+/, "") || "index.html"); if (!p.startsWith(root) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); } res.writeHead(200, { "content-type": TYPES[path.extname(p)] || "application/octet-stream" }); fs.createReadStream(p).pipe(res); });
 let BASE = "";
-function cleanCloses() { const cl = []; let p = 100; for (let i = 0; i < 40; i++) cl.push(p += 0.4); for (let k = 0; k < 7; k++) { for (let i = 0; i < 7; i++) cl.push(p += 1); for (let i = 0; i < 4; i++) cl.push(p -= 0.9); } cl.splice(cl.length - 2, 2); return cl; }
+function cleanCloses() { const cl = []; let p = 100; for (let i = 0; i < 40; i++) cl.push(p += 0.4); for (let k = 0; k < 7; k++) { for (let i = 0; i < 7; i++) cl.push(p += k === 6 ? 1.3 : 1); for (let i = 0; i < 4; i++) cl.push(p -= 0.9); } /* last leg a bit stronger: genuinely convergent MACD (v0.10.3, no allowance) */ cl.splice(cl.length - 2, 2); return cl; }
 function rows(closes, iv, wick, limit, end) {
   const ms = IV[iv], liveStart = Math.floor(NOW / ms) * ms, n = Math.min(closes.length, limit);
   const cl = closes.slice(-n), out = []; let prev = cl[0];

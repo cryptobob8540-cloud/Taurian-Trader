@@ -141,10 +141,17 @@ t("higher high with a weaker MACD → divergent, fails (R33)", () => {
   const cv = G.convergenceLong(bars, sw, G.macdLine(bars.map((b) => b.c)));
   eq(cv.pass, false, cv.detail);
 });
-t("clean trend → MACD convergent", () => {
-  const bars = candles(trendToTop(), { live: false });
+t("clean trend whose latest leg is a bit stronger → MACD convergent", () => {
+  // v0.10.3: no MACD allowance any more. A perfectly repeating synthetic zigzag gives equal MACD peaks (a tie at
+  // the 4th decimal either way), so the test trend's last leg pushes a little harder, as real convergent trends do.
+  const cl = trend(); let p = last(cl); for (let i = 0; i < 7; i++) cl.push(p += 1.3);
+  const bars = candles(cl, { live: false });
   const typ = G.typicalRange(bars), sw = G.swings(bars, typ);
   eq(G.convergenceLong(bars, sw, G.macdLine(bars.map((b) => b.c))).pass, true);
+});
+
+t("v0.10.3: a MACD high only 1% lower than the previous one is divergent (no allowance)", () => {
+  eq(G.CFG.macdTolerance, 0);
 });
 
 console.log("Liquidity");

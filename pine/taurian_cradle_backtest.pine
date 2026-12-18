@@ -98,7 +98,7 @@ if not na(pl)
     mpl1 := mLoWin
 structL = not useStruct or (ph1 > ph2 and pl1 > pl2)
 structS = not useStruct or (ph1 < ph2 and pl1 < pl2)
-macdOkL = not useMACD or (mph1 >= mph2 - 0.03 * math.abs(mph2))   // higher high matched by MACD (3% tolerance)
+macdOkL = not useMACD or (mph1 >= mph2)   // higher high matched by MACD — no allowance (owner, 19 Dec)
 macdOkS = not useMACD or (mpl1 <= mpl2 + 0.03 * math.abs(mpl2))   // lower low matched by MACD
 
 // ───────────── Leg + pullback tracking ─────────────

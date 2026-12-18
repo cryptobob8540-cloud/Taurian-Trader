@@ -9,7 +9,7 @@ const NOW = Date.UTC(2026, 11, 2, 15, 7);
 function cleanCloses() {
   const cl = []; let p = 100;
   for (let i = 0; i < 40; i++) cl.push(p += 0.4);
-  for (let k = 0; k < 7; k++) { for (let i = 0; i < 7; i++) cl.push(p += 1); for (let i = 0; i < 4; i++) cl.push(p -= 0.9); }
+  for (let k = 0; k < 7; k++) { for (let i = 0; i < 7; i++) cl.push(p += k === 6 ? 1.3 : 1); for (let i = 0; i < 4; i++) cl.push(p -= 0.9); } /* last leg a bit stronger: genuinely convergent MACD (v0.10.3, no allowance) */
   cl.splice(cl.length - 2, 2); // live candle is the 2nd pullback candle → Approaching
   return cl;
 }

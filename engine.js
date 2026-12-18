@@ -16,7 +16,7 @@
     minClosed: 60,           // minimum closed candles on entry/backup
     minContext: 30,          // minimum closed candles on context
     macdPeakWindow: 2,       // MACD peak searched within +-N candles of a price swing
-    macdTolerance: 0.03,     // MACD high within 3% of the previous one still counts as matching (not divergent)
+    macdTolerance: 0,        // v0.10.3 (owner, 19 Dec: "there cant be any allowance really"): any lower MACD high (higher low for shorts) = divergent. Was 3%.
     awayTypical: 0.75,       // cycle: close this far beyond the zone counts as "moved away"
     overshootTypical: 1.0,   // a return that closes this far past the far EMA counts as an overshoot
     shockRangeTypical: 4,    // candle range >= N typical with a big wick = shock candle
