@@ -26,8 +26,8 @@
     settledSwings: 2,        // spikes before the trend are ignored only after this many more clean swings
     wildLook: 20, wildRangeTypical: 3, wildCount: 3, // HEI 8H (13 Dec): ≥3 candles ≥3× normal in the last 20 = wild swings
     roundTolTypical: 1,      // round number must be within N typical candles of the pullback
-    marketAsOneShare: 0.6,   // >= 60% of alerts in one direction ...
-    marketAsOneMin: 10,      // ... and at least 10 of them
+    marketAsOneMin: 5,       // v0.10.2: ≥ 5 coins (incl. this one) on the same TF and direction ...
+    marketAsOneCandles: 2,   // ... whose current leg made its fresh low/high within 2 candles of each other
     // v0.3 — alert window (R36, R44, R53): from the first candle off a fresh extreme until the cradle triggers.
     maxZoneCandles: 6,       // more closed candles than this in/around the zone without a new extreme = sideways, wait
     // v0.3 — cleanliness (R31, R35, R50, R51, R55)
@@ -308,7 +308,8 @@
     const closes = barsL.map((b) => b.c), e10 = ema(closes, 10), e20 = ema(closes, 20);
     const n = barsL.length - 1, live = barsL[n];
     const near = e10[n], far = e20[n];
-    const out = (stage, detail, extra) => ({ stage, detail, near, far, ...extra });
+    let legT = null; // v0.10.2: time of the current leg's fresh extreme (for "trending as one")
+    const out = (stage, detail, extra) => ({ stage, detail, near, far, legT, ...extra });
     if (!(near > far)) return out("Dropped", "EMAs crossed on the live candle");
     const blow = CFG.overshootTypical * typ;
 
@@ -325,7 +326,7 @@
     };
     let leg = legFrom(lows[lows.length - 1]);
     if (!leg.fresh && lows.length >= 2) { const older = legFrom(lows[lows.length - 2]); if (older.fresh) leg = older; }
-    const h = leg.h;
+    const h = leg.h; legT = barsL[h].t;
     if (h === n) return out("Extended", `Live candle is making a new ${w("high", "low")}; waiting for the first pullback candle`);
     if (!leg.fresh) return out("Sideways", `No new ${w("high", "low")} since the last pullback (${P(barsL[h].h)} vs ${P(leg.prev.p)}): wait for the next leg`);
 
@@ -579,7 +580,7 @@
     if (!te.typ) return res;
 
     const st = stage(E, te.typ, te.sw);
-    res.stage = st.stage; res.stageDetail = st.detail;
+    res.stage = st.stage; res.stageDetail = st.detail; res.legT = st.legT;
     res.zone = { near: long ? st.near : -st.near, far: long ? st.far : -st.far };
     const liveE = E[E.length - 1];
     res.live = raw.entry[raw.entry.length - 1];
@@ -629,13 +630,28 @@
     return { pass: ok15 && ok5, detail: (ok15 && ok5 ? "Liquid: " : "Too thin: ") + txt };
   }
 
+  // v0.10.2 (owner, 19 Dec): "market moving as one" = many coins TRENDING the same way at the same time — the same
+  // setup on the same timeframe (usually lower–mid TFs, e.g. 19 and 30 Oct, 5 Dec), not the overall market direction.
+  // Measured as: alerts on the same entry TF and direction whose current leg made its fresh low (short) / high (long)
+  // within CFG.marketAsOneCandles candles of each other. Bonus only; never lets a setup through.
   function applyMarketAsOne(results) {
     const alerts = results.filter((r) => r.alert);
     const longs = alerts.filter((r) => r.direction === "Long").length, shorts = alerts.length - longs;
-    const dom = longs >= shorts ? "Long" : "Short", domN = Math.max(longs, shorts);
-    const on = alerts.length >= CFG.marketAsOneMin && domN / Math.max(1, alerts.length) >= CFG.marketAsOneShare;
-    for (const r of alerts) r.bonuses.marketAsOne = { met: on && r.direction === dom, detail: `${longs} long / ${shorts} short alerts this scan` };
-    return { longs, shorts, dominant: on ? dom : null };
+    const groups = [];
+    for (const r of alerts) {
+      const ext = r.direction === "Long" ? "high" : "low";
+      if (!r.legT) { r.bonuses.marketAsOne = { met: false, detail: "No fresh leg to compare" }; continue; }
+      const win = CFG.marketAsOneCandles * TF[r.entry].ms;
+      const same = alerts.filter((o) => o !== r && o.symbol !== r.symbol && o.entry === r.entry && o.direction === r.direction && o.legT && Math.abs(o.legT - r.legT) <= win);
+      const n = new Set(same.map((o) => o.symbol)).size, met = n + 1 >= CFG.marketAsOneMin;
+      r.bonuses.marketAsOne = { met, others: n, detail: met
+        ? `Trending as one: ${n} other coin${n === 1 ? "" : "s"} on the ${r.entry} made the same ${ext} within ${CFG.marketAsOneCandles} candles and ${n === 1 ? "is" : "are"} pulling back together`
+        : `${n} other coin${n === 1 ? "" : "s"} on the ${r.entry} made the same ${ext} within ${CFG.marketAsOneCandles} candles (needs ${CFG.marketAsOneMin - 1})` };
+      if (met) groups.push(`${r.entry} ${r.direction}`);
+    }
+    const counts = {}; for (const g of groups) counts[g] = (counts[g] || 0) + 1;
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    return { longs, shorts, groups: top.map(([k, v]) => ({ key: k, n: v })), dominant: null };
   }
 
   const BONUS_WEIGHT = { buildUp: 3, round: 2, marketAsOne: 1, repeating: 1, backupZone: 1 };

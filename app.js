@@ -344,7 +344,7 @@
   }
   function stageBadge(s) { const c = s === "In the zone" ? "b-zone" : s === "Approaching" ? "b-appr" : s === "Through the zone" ? "b-thru" : "b-off"; return `<span class="badge ${c}">${esc(s)}</span>`; }
   function countdown(t) { const ms = t - Date.now(); if (ms <= 0) return "now"; const h = Math.floor(ms / 36e5), m = Math.floor(ms / 6e4) % 60; return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; }
-  const BONUS_NAMES = { buildUp: "Lower-TF build-up", round: "Round number", marketAsOne: "Market as one", repeating: "Repeating pattern", backupZone: "Backup in zone" };
+  const BONUS_NAMES = { buildUp: "Lower-TF build-up", round: "Round number", marketAsOne: "Trending as one", repeating: "Repeating pattern", backupZone: "Backup in zone" };
 
   // v0.9.7 (owner, 17 Dec, COIN/CONL): "I want the scan to just flag it on the clean TF". An alert is hidden when a
   // nearby timeframe is cleaner but not valid (weaker, v0.9.2), or cleaner AND a valid alert in this scan (cleaner):
@@ -393,7 +393,7 @@
       <span>Alerts: <b class="long">${longA} long</b> · <b class="short">${shortA} short</b></span>
       ${s.thin ? `<span>Dropped as too thin: <b>${s.thin}</b></span>` : ""}
       ${hiddenTf.length ? `<span>Hidden, cleaner on another timeframe: <b>${hiddenTf.length}</b></span>` : ""}
-      ${s.market?.dominant ? `<span><b class="${s.market.dominant === "Long" ? "long" : "short"}">Market moving as one: ${s.market.dominant}</b></span>` : ""}
+      ${s.market?.groups?.length ? `<span><b>Trending as one:</b> ${s.market.groups.slice(0, 3).map((g) => `${g.n} ${esc(g.key.split(" ")[1].toLowerCase())}s on the ${esc(g.key.split(" ")[0])}`).join(" · ")}</span>` : ""}
       <span>Scan ${new Date(s.at).toLocaleString("en-AU")}</span>`;
     $("errors").innerHTML = s.errors.length ? `<details><summary>${s.errors.length} symbols couldn't be checked</summary>${s.errors.map(esc).join("<br>")}</details>` : "";
     const groups = groupScan(s);

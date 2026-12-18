@@ -235,5 +235,23 @@ console.log("Cleaner timeframe between two valid alerts (owner, 18 Dec: ZEC 6H i
   });
 }
 
+console.log("Trending as one (owner, 19 Dec): many coins forming the same setup at the same time, not overall direction");
+{
+  const H = 36e5, T0 = Date.UTC(2026, 11, 5, 3);
+  const mk = (sym, entry, dir, legT) => ({ symbol: sym, entry, direction: dir, alert: true, legT, bonuses: {} });
+  t("5 coins on the 1H that made their low within 2 candles all get the bonus; a late one and another TF don't", () => {
+    const res = [0, 1, 2, 1, 0].map((k, i) => mk("C" + i, "1H", "Short", T0 + k * H));
+    res.push(mk("LATE", "1H", "Short", T0 + 6 * H), mk("OTHER", "4H", "Short", T0), mk("UP", "1H", "Long", T0));
+    G.applyMarketAsOne(res);
+    for (let i = 0; i < 5; i++) eq(res[i].bonuses.marketAsOne.met, true);
+    ok(/Trending as one: 4 other coins on the 1H made the same low/.test(res[0].bonuses.marketAsOne.detail), res[0].bonuses.marketAsOne.detail);
+    eq(res[5].bonuses.marketAsOne.met, false); eq(res[6].bonuses.marketAsOne.met, false); eq(res[7].bonuses.marketAsOne.met, false);
+  });
+  t("a one-sided market alone no longer counts (40 shorts spread over different times)", () => {
+    const res = Array.from({ length: 40 }, (_, i) => mk("S" + i, "2H", "Short", T0 + i * 10 * 72e5));
+    G.applyMarketAsOne(res); ok(res.every((r) => !r.bonuses.marketAsOne.met));
+  });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
