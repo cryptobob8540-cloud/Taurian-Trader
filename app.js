@@ -15,6 +15,9 @@
   function save() { try { localStorage.setItem(STORE, JSON.stringify(state.saved)); } catch { /* storage full or blocked */ } }
   const state = { saved: load(), running: false, abort: null, selected: null, rawCache: new Map() };
   state.saved.enabled ??= G.PRESETS.filter((p) => p.on).map((p) => p.entry);
+  // v0.10.0 (owner, 18 Dec): "split the scan away from the tradfi tokens… have it so it can scan spot, tradfi and perps"
+  state.saved.markets ??= { perp: true, tradfi: false, spot: false };
+  state.cat = new Map(); // symbol → Bybit category ("linear" / "spot") for candle downloads
   // v0.5.4 (owner, 11 Dec): always open on BTC (keeps the last chart timeframe you used).
   state.saved.chart = { symbol: "BTCUSDT", tf: state.saved.chart?.tf || "4H" };
   state.saved.showAll ??= false;
@@ -43,22 +46,56 @@
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  async function universe(signal) {
-    const valid = new Map(); let cursor = "";
+  // Bybit tags each linear contract with symbolType: "" (crypto), "innovation"/"adventure" (crypto zones) or
+  // stock / commodity / forex / etf / index… (TradFi). Spot pairs that also have a perp being scanned are skipped
+  // (same coin twice); spot xStocks count as TradFi.
+  const CRYPTO_TYPES = new Set(["", "innovation", "adventure"]);
+  const isTradfi = (i) => !CRYPTO_TYPES.has(String(i.symbolType || "").toLowerCase());
+  async function instruments(category, signal) {
+    const out = []; let cursor = "";
     for (let page = 0; page < 10; page++) {
-      const b = await bybit(`instruments-info?category=linear&limit=1000${cursor ? "&cursor=" + encodeURIComponent(cursor) : ""}`, signal);
-      for (const i of b.result.list) if (i.status === "Trading" && i.contractType === "LinearPerpetual" && i.quoteCoin === "USDT") valid.set(i.symbol, +i.priceFilter.tickSize);
-      cursor = b.result.nextPageCursor; if (!cursor) break;
+      const b = await bybit(`instruments-info?category=${category}&limit=1000${cursor ? "&cursor=" + encodeURIComponent(cursor) : ""}`, signal);
+      out.push(...b.result.list); cursor = b.result.nextPageCursor; if (!cursor) break;
     }
-    const t = await bybit("tickers?category=linear", signal);
-    return t.result.list.filter((x) => valid.has(x.symbol)).map((x) => ({ symbol: x.symbol, turnover: +x.turnover24h, tick: valid.get(x.symbol) }))
-      .sort((a, b) => b.turnover - a.turnover);
+    return out;
   }
+  async function universe(signal) {
+    const want = state.saved.markets, valid = new Map();
+    if (want.perp || want.tradfi) {
+      for (const i of await instruments("linear", signal)) {
+        if (i.status !== "Trading" || i.contractType !== "LinearPerpetual" || i.quoteCoin !== "USDT") continue;
+        const market = isTradfi(i) ? "tradfi" : "perp";
+        if (want[market]) valid.set(i.symbol, { tick: +i.priceFilter.tickSize, market, cat: "linear" });
+      }
+    }
+    if (want.spot) {
+      for (const i of await instruments("spot", signal)) {
+        if (i.status !== "Trading" || i.quoteCoin !== "USDT" || valid.has(i.symbol)) continue;
+        if (isTradfi(i) && !want.tradfi) continue;
+        valid.set(i.symbol, { tick: +i.priceFilter.tickSize, market: "spot", cat: "spot" });
+      }
+    }
+    const tick = [];
+    if (want.perp || want.tradfi) tick.push(...(await bybit("tickers?category=linear", signal)).result.list.map((x) => ({ ...x, cat: "linear" })));
+    if (want.spot) tick.push(...(await bybit("tickers?category=spot", signal)).result.list.map((x) => ({ ...x, cat: "spot" })));
+    const list = tick.filter((x) => valid.get(x.symbol)?.cat === x.cat).map((x) => {
+      const v = valid.get(x.symbol); state.cat.set(x.symbol, v.cat);
+      return { symbol: x.symbol, turnover: +x.turnover24h, tick: v.tick, market: v.market };
+    });
+    return list.sort((a, b) => b.turnover - a.turnover);
+  }
+  const catOf = (symbol) => state.cat.get(symbol) || "linear";
+  const MARKET_LABEL = { spot: "Spot", tradfi: "TradFi" };
+  function marketOf(symbol) {
+    const a = [...(state.saved.scan?.alerts || []), ...(state.saved.trendScan?.results || [])].find((x) => x.symbol === symbol && x.market);
+    return a?.market || (catOf(symbol) === "spot" ? "spot" : "perp");
+  }
+  const tvSym = (symbol) => `BYBIT:${symbol}${marketOf(symbol) === "spot" ? "" : ".P"}`;
 
   async function fetchNative(symbol, intervals, signal, extra = "") {
     const out = { rows: {}, now: 0 };
     for (const iv of intervals) {
-      const b = await bybit(`kline?category=linear&symbol=${symbol}&interval=${iv}&limit=${G.FETCH_LIMIT[iv]}${extra}`, signal);
+      const b = await bybit(`kline?category=${catOf(symbol)}&symbol=${symbol}&interval=${iv}&limit=${G.FETCH_LIMIT[iv]}${extra}`, signal);
       out.rows[iv] = b.result.list; out.now = Math.max(out.now, b.time);
     }
     return out;
@@ -100,7 +137,7 @@
           G.markCleanerTf(all);
           for (const r of all) {
             if (r.trending) trending[r.direction]++;
-            if (r.alert) { r.turnover = m.turnover; r.tick = m.tick; r.dataNow = raw.now; results.push(r); keep = true; }
+            if (r.alert) { r.turnover = m.turnover; r.tick = m.tick; r.market = m.market; r.dataNow = raw.now; results.push(r); keep = true; }
           }
           if (keep) state.rawCache.set(m.symbol, raw);
         } catch (e) { if (!ctl.signal.aborted) errors.push(`${m.symbol}: ${e.message}`); }
@@ -166,7 +203,7 @@
         try {
           const { raw, bars } = await fetchDaily(m.symbol, ctl.signal);
           const r = T.evaluate(m.symbol, bars, trendCfg());
-          if (r.status !== "None") { r.turnover = m.turnover; results.push(r); state.rawCache.set(m.symbol, raw); }
+          if (r.status !== "None") { r.turnover = m.turnover; r.market = m.market; results.push(r); state.rawCache.set(m.symbol, raw); }
         } catch (e) { if (!ctl.signal.aborted) errors.push(`${m.symbol}: ${e.message}`); }
       }, ctl.signal, (n) => { $("progress").textContent = `Checked ${n} of ${markets.length} · ${results.filter((r) => r.alert).length} signals`; });
       completed = !ctl.signal.aborted;
@@ -321,7 +358,7 @@
         const a = list[0], mixed = list.some((x) => x.direction !== a.direction);
         const dirTag = (x) => (mixed ? ` <span class="${x.direction === "Long" ? "long" : "short"}">${x.direction}</span>` : "");
         return `<button class="row panel ${state.selected?.symbol === sym ? "active" : ""}" data-sym="${esc(sym)}">
-          <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
+          <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))}${MARKET_LABEL[a.market] ? ` <span class="badge">${MARKET_LABEL[a.market]}</span>` : ""} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
           <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
           <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>${dirTag(x)}`).join(" ")}</div>
           ${list.some((x) => x.weaker) ? `<div class="small muted">${list.filter((x) => x.weaker).map((x) => `${x.entry}: cleaner on ${x.weaker.tf}, which isn't passing your rules yet`).join(" · ")}</div>` : ""}
@@ -388,6 +425,7 @@
   }
 
   function renderDetail() {
+    for (const x of state.selected?.alerts || []) if (x.market && !state.cat.has(x.symbol)) state.cat.set(x.symbol, x.market === "spot" ? "spot" : "linear");
     const sel = state.selected; if (!sel) return;
     const a = sel.alerts[sel.idx];
     if (sel.trend) return renderTrendDetail(a);
@@ -435,6 +473,14 @@
     let sym = $("checkSym").value.trim().toUpperCase().replace(/\.P$/, "").replace(/^BYBIT:/, "");
     if (!sym) return;
     if (!sym.endsWith("USDT")) sym += "USDT";
+    // v0.10.0: perp if Bybit lists one, otherwise the spot pair
+    if (!state.cat.has(sym)) {
+      try {
+        const lin = await bybit(`instruments-info?category=linear&symbol=${sym}`);
+        if (!lin.result.list.length) { const sp = await bybit(`instruments-info?category=spot&symbol=${sym}`); if (sp.result.list.length) state.cat.set(sym, "spot"); }
+        else state.cat.set(sym, "linear");
+      } catch { /* fall back to linear */ }
+    }
     if (isTrend()) {
       $("progress").textContent = `Checking ${sym} daily…`;
       try {
@@ -461,8 +507,8 @@
       const data = { now: raw.now, native: parseAll(raw.rows, raw.now) };
       const r = G.evaluate(sym, p, data);
       try { G.markCleanerTf([r, ...near.filter((x) => x !== p).map((x) => G.evaluate(sym, x, data))]); } catch { /* flag is optional */ }
-      r.dataNow = raw.now; if (asOf) r.asOf = asOf;
-      try { const ins = await bybit(`instruments-info?category=linear&symbol=${sym}`); r.tick = +ins.result.list[0].priceFilter.tickSize; } catch { /* tick unknown: order left out */ }
+      r.dataNow = raw.now; if (asOf) r.asOf = asOf; if (catOf(sym) === "spot") r.market = "spot";
+      try { const ins = await bybit(`instruments-info?category=${catOf(sym)}&symbol=${sym}`); r.tick = +ins.result.list[0].priceFilter.tickSize; } catch { /* tick unknown: order left out */ }
       state.rawCache.set(sym, raw);
       if (r.bonuses) {
         try { const lr = await fetchNative(sym, G.nativeNeeds(p.lower), undefined, `&start=${r.live.t}${endQ}`); r.bonuses.buildUp = G.evaluateBuildUp(r, p, parseAll(lr.rows, lr.now), lr.now); }
@@ -535,14 +581,14 @@
     const iv = (CHART_TF.find(([n]) => n === tf) || ["4H", "240"])[1];
     $("chartTitle").textContent = symbol;
     $("chartTf").value = tf;
-    $("tvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent("BYBIT:" + symbol + ".P")}&interval=${encodeURIComponent(iv)}`;
-    if (levelsMode()) { $("tvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent("BYBIT:" + symbol + ".P")}&interval=D`; $("chartTitle").textContent = symbol; return renderLevelsChart(symbol); }
+    $("tvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tvSym(symbol))}&interval=${encodeURIComponent(iv)}`;
+    if (levelsMode()) { $("tvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tvSym(symbol))}&interval=D`; $("chartTitle").textContent = symbol; return renderLevelsChart(symbol); }
     const key = symbol + "|" + iv + "|" + state.saved.strategy; if (key === chartKey) return; chartKey = key;
     if (tchart) { tchart.destroy(); tchart = null; }
     if (!window.TradingView) { $("tv").innerHTML = `<p class="muted" style="padding:12px">Chart couldn't load. Use Open in TradingView.</p>`; return; }
     $("tv").innerHTML = "";
     new window.TradingView.widget({
-      container_id: "tv", autosize: true, symbol: `BYBIT:${symbol}.P`, interval: iv, timezone: "Australia/Melbourne",
+      container_id: "tv", autosize: true, symbol: tvSym(symbol), interval: iv, timezone: "Australia/Melbourne",
       theme: "dark", style: "1", locale: "en", allow_symbol_change: false, hide_side_toolbar: false, withdateranges: true,
       hide_volume: true, // v0.4.1 (owner, 10 Dec): no volume pane on the chart
       studies_overrides: { "volume.volume.transparency": 100, "volume.volume ma.visible": false },
@@ -587,6 +633,12 @@
   $("stratSwitch").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { if (!state.running && b.dataset.strat !== state.saved.strategy) setStrategy(b.dataset.strat); }));
   function buildToggles() {
     $("tfToggles").innerHTML = G.PRESETS.map((p) => `<button class="chip" data-tf="${p.entry}" aria-pressed="${state.saved.enabled.includes(p.entry)}" title="${p.entry} entry · ${p.backup} backup · ${p.context} context">${p.entry}</button>`).join("");
+    $("mktToggles").innerHTML = [["perp", "Crypto perps"], ["tradfi", "TradFi"], ["spot", "Spot"]].map(([k, n]) => `<button class="chip" data-mkt="${k}" aria-pressed="${!!state.saved.markets[k]}" title="${{ perp: "Bybit USDT perpetuals on crypto coins", tradfi: "Stocks, commodities, forex and other TradFi contracts (and xStock spot tokens when Spot is on)", spot: "Bybit USDT spot pairs (only coins that aren't already scanned as perps)" }[k]}">${n}</button>`).join("");
+    $("mktToggles").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      const k = b.dataset.mkt, on = !state.saved.markets[k];
+      if (!on && Object.entries(state.saved.markets).filter(([x, v]) => v && x !== k).length === 0) return; // keep at least one
+      state.saved.markets[k] = on; b.setAttribute("aria-pressed", String(on)); save();
+    }));
     $("tfToggles").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
       const tf = b.dataset.tf, on = state.saved.enabled.includes(tf);
       state.saved.enabled = on ? state.saved.enabled.filter((x) => x !== tf) : [...state.saved.enabled, tf];
@@ -614,9 +666,9 @@
   // in list order, as TradingView symbols. TradingView accepts a comma-separated paste in a watchlist's "+" box.
   // v0.5.6: buttons work regardless of the filter — A-grade only, or both lists (A-grade first, then Be aware).
   function tvGroups() {
-    if (isTrend()) { const s = state.saved.trendScan; if (!s) return null; const g = trendGroups(s); const t = (l) => l.map((r) => `BYBIT:${r.symbol}.P`);
+    if (isTrend()) { const s = state.saved.trendScan; if (!s) return null; const g = trendGroups(s); const t = (l) => l.map((r) => tvSym(r.symbol));
       return { a: t(g.Entry), b: t([...g.Exit, ...g["In trade"], ...g.Watch]), la: "Entries", lb: "Exits, in trade, watch" }; }
-    const s = state.saved.scan; if (!s) return null; const g = groupScan(s); const t = (l) => l.map(([sym]) => `BYBIT:${sym}.P`); return { a: t(g["A-grade"]), b: t(g["Be aware"]), la: "A-grade", lb: "Be aware" };
+    const s = state.saved.scan; if (!s) return null; const g = groupScan(s); const t = (l) => l.map(([sym]) => tvSym(sym)); return { a: t(g["A-grade"]), b: t(g["Be aware"]), la: "A-grade", lb: "Be aware" };
   }
   async function tvCopy(both) {
     const g = tvGroups(); const syms = g ? (both ? [...g.a, ...g.b] : g.a) : [];

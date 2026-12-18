@@ -80,7 +80,7 @@
     const valid = new Map(); let cursor = "";
     for (let page = 0; page < 10; page++) {
       const b = await bybit(`instruments-info?category=linear&limit=1000${cursor ? "&cursor=" + encodeURIComponent(cursor) : ""}`, signal);
-      for (const i of b.result.list) if (i.status === "Trading" && i.contractType === "LinearPerpetual" && i.quoteCoin === "USDT") valid.set(i.symbol, +i.priceFilter.tickSize);
+      for (const i of b.result.list) if (i.status === "Trading" && i.contractType === "LinearPerpetual" && i.quoteCoin === "USDT" && ["", "innovation", "adventure"].includes(String(i.symbolType || "").toLowerCase())) valid.set(i.symbol, +i.priceFilter.tickSize); // crypto perps only (v0.10.0: TradFi split off)
       cursor = b.result.nextPageCursor; if (!cursor) break;
     }
     const t = await bybit("tickers?category=linear", signal);
