@@ -75,9 +75,18 @@ t("Entry signal on the close that makes a 40-day closing high above the SMA", ()
   const e = T.evaluate("XUSDT", series([...base, 108, 108.5]));
   eq(e.status, "Entry"); ok(e.alert); ok(e.checks.every((c) => c.pass), JSON.stringify(e.checks));
 });
-t("Forming candle above the breakout level is only a Watch preview, never an Entry", () => {
+t("Forming candle above the breakout level → 'Entry likely' before the 11am close, never a confirmed Entry (v0.10.1)", () => {
   const e = T.evaluate("XUSDT", series([...base, 99.2, 112]));
-  eq(e.status, "Watch"); ok(!e.alert); ok(/Unconfirmed/.test(e.preview || ""), e.preview);
+  eq(e.status, "Entry likely"); ok(!e.alert); ok(/Unconfirmed until the close/.test(e.statusDetail), e.statusDetail);
+  ok(e.liveLevel > 0 && e.liveSma > 0);
+});
+t("'Entry likely' also catches a coin that wasn't within 5% at yesterday's close", () => {
+  const e = T.evaluate("XUSDT", series([...base, 90, 112]));
+  eq(e.status, "Entry likely");
+});
+t("Live price below the breakout level → no 'Entry likely'", () => {
+  const e = T.evaluate("XUSDT", series([...base, 99.2, 99.3]));
+  ok(e.status !== "Entry likely", e.status);
 });
 t("In trade after the entry, then an Exit signal on a 20-day closing low", () => {
   const up = [...base, 108, 109, 110, 111, 112];

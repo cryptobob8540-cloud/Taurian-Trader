@@ -118,6 +118,18 @@
         days: r.lastIdx - r.pos.entryIdx + 1, gain: price / r.pos.entry - 1,
       };
     }
+    // v0.10.1 (owner, 19 Dec: "alert us about the days entry earlier… atm I would have to do the scan after the open
+    // at 11am"): if the forming daily candle closed right now at its live price, would it be a new entry? Same three
+    // rules, measured with the live price as today's close. Unconfirmed until the 11am close; never res.alert.
+    if (live && !r.pos && res.status !== "Entry" && res.status !== "Exit" && r.daysSinceExit + 1 >= cfg.cooldown) {
+      const cl = [...cPrev, live.c], i = cl.length - 1;
+      const lvl = maxPrev(cl, i, cfg.breakoutLen), smaLive = cl.slice(-cfg.smaLen).reduce((x, y) => x + y, 0) / cfg.smaLen;
+      if (live.c > lvl && live.c > smaLive) {
+        res.status = "Entry likely";
+        res.liveLevel = lvl; res.liveSma = smaLive;
+        res.statusDetail = `Live price ${fmt(live.c)} is above the 40-day closing high ${fmt(lvl)} and the 50-day SMA ${fmt(smaLive)}. If today's daily candle closes above ${fmt(Math.max(lvl, smaLive))} at 11am Melbourne, it's a new entry, bought at that open. Unconfirmed until the close.`;
+      }
+    }
     // Forming-candle previews: never a confirmed signal.
     if (live && res.status === "Watch" && live.c > r.breakoutLevel)
       res.preview = `Live price ${fmt(live.c)} is above the breakout level ${fmt(r.breakoutLevel)}. Unconfirmed: it only counts if the daily candle closes above it.`;
@@ -155,7 +167,7 @@
     };
   }
 
-  const STATUS_ORDER = { Entry: 0, Exit: 1, "In trade": 2, Watch: 3, "Cooling off": 4, None: 5 };
+  const STATUS_ORDER = { Entry: 0, "Entry likely": 1, Exit: 2, "In trade": 3, Watch: 4, "Cooling off": 5, None: 6 };
   function sortResults(a, b) {
     return (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]) || ((b.turnover || 0) - (a.turnover || 0));
   }

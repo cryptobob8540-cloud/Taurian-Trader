@@ -17,6 +17,7 @@
   state.saved.enabled ??= G.PRESETS.filter((p) => p.on).map((p) => p.entry);
   // v0.10.0 (owner, 18 Dec): "split the scan away from the tradfi tokens… have it so it can scan spot, tradfi and perps"
   state.saved.markets ??= { perp: true, tradfi: false, spot: false };
+  state.saved.markets.usdc ??= false; // v0.10.1 (owner, 19 Dec): USDC perps as a separate option
   state.cat = new Map(); // symbol → Bybit category ("linear" / "spot") for candle downloads
   // v0.5.4 (owner, 11 Dec): always open on BTC (keeps the last chart timeframe you used).
   state.saved.chart = { symbol: "BTCUSDT", tf: state.saved.chart?.tf || "4H" };
@@ -60,23 +61,31 @@
     return out;
   }
   async function universe(signal) {
-    const want = state.saved.markets, valid = new Map();
-    if (want.perp || want.tradfi) {
-      for (const i of await instruments("linear", signal)) {
-        if (i.status !== "Trading" || i.contractType !== "LinearPerpetual" || i.quoteCoin !== "USDT") continue;
+    const want = state.saved.markets, valid = new Map(), scannedBases = new Set();
+    if (want.perp || want.tradfi || want.usdc) {
+      const lin = (await instruments("linear", signal)).filter((i) => i.status === "Trading" && i.contractType === "LinearPerpetual");
+      const usdtBases = new Set();
+      for (const i of lin) {
+        if (i.quoteCoin !== "USDT") continue;
         const market = isTradfi(i) ? "tradfi" : "perp";
-        if (want[market]) valid.set(i.symbol, { tick: +i.priceFilter.tickSize, market, cat: "linear" });
+        if (want[market]) { valid.set(i.symbol, { tick: +i.priceFilter.tickSize, market, cat: "linear" }); usdtBases.add(i.baseCoin); }
       }
+      // USDC perps (BTCUSDC, older BTCPERP style): skipped when the same coin's USDT perp is already being scanned
+      if (want.usdc) for (const i of lin) {
+        if (i.quoteCoin !== "USDC" || usdtBases.has(i.baseCoin) || (isTradfi(i) && !want.tradfi)) continue;
+        valid.set(i.symbol, { tick: +i.priceFilter.tickSize, market: "usdc", cat: "linear" }); scannedBases.add(i.baseCoin);
+      }
+      for (const b of usdtBases) scannedBases.add(b);
     }
     if (want.spot) {
       for (const i of await instruments("spot", signal)) {
-        if (i.status !== "Trading" || i.quoteCoin !== "USDT" || valid.has(i.symbol)) continue;
+        if (i.status !== "Trading" || i.quoteCoin !== "USDT" || valid.has(i.symbol) || scannedBases.has(i.baseCoin)) continue;
         if (isTradfi(i) && !want.tradfi) continue;
         valid.set(i.symbol, { tick: +i.priceFilter.tickSize, market: "spot", cat: "spot" });
       }
     }
     const tick = [];
-    if (want.perp || want.tradfi) tick.push(...(await bybit("tickers?category=linear", signal)).result.list.map((x) => ({ ...x, cat: "linear" })));
+    if (want.perp || want.tradfi || want.usdc) tick.push(...(await bybit("tickers?category=linear", signal)).result.list.map((x) => ({ ...x, cat: "linear" })));
     if (want.spot) tick.push(...(await bybit("tickers?category=spot", signal)).result.list.map((x) => ({ ...x, cat: "spot" })));
     const list = tick.filter((x) => valid.get(x.symbol)?.cat === x.cat).map((x) => {
       const v = valid.get(x.symbol); state.cat.set(x.symbol, v.cat);
@@ -85,7 +94,7 @@
     return list.sort((a, b) => b.turnover - a.turnover);
   }
   const catOf = (symbol) => state.cat.get(symbol) || "linear";
-  const MARKET_LABEL = { spot: "Spot", tradfi: "TradFi" };
+  const MARKET_LABEL = { spot: "Spot", tradfi: "TradFi", usdc: "USDC" };
   function marketOf(symbol) {
     const a = [...(state.saved.scan?.alerts || []), ...(state.saved.trendScan?.results || [])].find((x) => x.symbol === symbol && x.market);
     return a?.market || (catOf(symbol) === "spot" ? "spot" : "perp");
@@ -221,7 +230,7 @@
     else if (ctl.signal.aborted) $("progress").textContent = "Stopped — partial results kept, earlier results preserved.";
     render();
   }
-  const TREND_GROUPS = [["Entry", "Enter long at next open", "gold"], ["Exit", "Exit at next open", ""], ["In trade", "In a trade (system position)", ""], ["Watch", "Watch: within 5% of a breakout", ""]];
+  const TREND_GROUPS = [["Entry", "Enter long at next open", "gold"], ["Entry likely", "Likely entry at today's 11am close (live, unconfirmed)", "gold"], ["Exit", "Exit at next open", ""], ["In trade", "In a trade (system position)", ""], ["Watch", "Watch: within 5% of a breakout", ""]];
   // Quality filters apply to the list without a rescan.
   function passesFilters(r) { const o = state.saved.trendOpts; return (!o.minHistory || (r.historyDays || 0) >= T.CFG.minHistory) && (r.turnover || 0) >= o.minTurnover; }
   function trendGroups(s) { const g = {}; for (const [k] of TREND_GROUPS) g[k] = []; for (const r of [...s.results].sort(T.sortResults)) if (g[r.status] && passesFilters(r)) g[r.status].push(r); return g; }
@@ -238,7 +247,7 @@
     $("optHist").addEventListener("click", () => { o.minHistory = !o.minHistory; save(); render(); });
     $("optTurn").addEventListener("change", (e) => { o.minTurnover = +e.target.value; save(); render(); });
   }
-  function trendBadge(st) { const c = st === "Entry" ? "b-entry" : st === "Exit" ? "b-exit" : st === "In trade" ? "b-zone" : st === "Watch" ? "b-appr" : "b-off"; return `<span class="badge ${c}">${esc(st)}</span>`; }
+  function trendBadge(st) { const c = st === "Entry" ? "b-entry" : st === "Exit" ? "b-exit" : st === "In trade" ? "b-zone" : st === "Watch" || st === "Entry likely" ? "b-appr" : "b-off"; return `<span class="badge ${c}">${esc(st)}</span>`; }
   const fp = (x) => (Number.isFinite(x) ? T.fmt(x) : "–");
   const pctS = (x) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}%`;
   function renderTrend() {
@@ -251,10 +260,10 @@
       <div class="stat"><div class="lbl">New entries</div><div class="val long">${g.Entry.length}</div></div>
       <div class="stat"><div class="lbl">Exits</div><div class="val short">${g.Exit.length}</div></div>`;
     $("summary").innerHTML = `${s.complete ? "" : "<span>Partial scan</span>"}
-      <span>In a trade: <b>${g["In trade"].length}</b> · Watch: <b>${g.Watch.length}</b></span>
+      <span>Likely entries by 11am: <b>${g["Entry likely"].length}</b> · In a trade: <b>${g["In trade"].length}</b> · Watch: <b>${g.Watch.length}</b></span>
       <span>Daily close 11am Melb (00:00 UTC) · Scan ${new Date(s.at).toLocaleString("en-AU")}</span>`;
     $("errors").innerHTML = s.errors.length ? `<details><summary>${s.errors.length} symbols couldn't be checked</summary>${s.errors.map(esc).join("<br>")}</details>` : "";
-    const shown = state.saved.showAll ? TREND_GROUPS : TREND_GROUPS.slice(0, 2);
+    const shown = state.saved.showAll ? TREND_GROUPS : TREND_GROUPS.slice(0, 3);
     let html = "";
     const filtered = s.results.filter((r) => g[r.status] && !passesFilters(r)).length;
     if (filtered) html += `<div class="note">${filtered} coin(s) hidden by the filters (history / turnover).</div>`;
@@ -273,6 +282,7 @@
       for (const r of g[k]) {
         const line = k === "Entry" ? `Close ${fp(r.close)} · ${r.plan?.tp ? `TP ${fp(r.plan.tp)}` : "no TP"} · 20-day exit ${fp(r.exitLevel)}`
           : k === "Watch" ? `Close ${fp(r.close)} · breakout above ${fp(r.breakoutLevel)}`
+          : k === "Entry likely" ? `Live ${fp(r.price)} · needs a close above ${fp(Math.max(r.liveLevel, r.liveSma))}`
           : r.trade ? `In ${r.trade.days}d · <span class="${r.trade.gain >= 0 ? "long" : "short"}">${pctS(r.trade.gain)}</span> · exit below ${fp(r.exitLevel)}` : "";
         html += `<button class="row panel ${state.selected?.symbol === r.symbol ? "active" : ""}" data-sym="${esc(r.symbol)}">
           <div class="top"><span class="sym">${esc(r.symbol.replace("USDT", ""))} <span class="long">Long</span></span>
@@ -358,7 +368,7 @@
         const a = list[0], mixed = list.some((x) => x.direction !== a.direction);
         const dirTag = (x) => (mixed ? ` <span class="${x.direction === "Long" ? "long" : "short"}">${x.direction}</span>` : "");
         return `<button class="row panel ${state.selected?.symbol === sym ? "active" : ""}" data-sym="${esc(sym)}">
-          <div class="top"><span class="sym">${esc(sym.replace("USDT", ""))}${MARKET_LABEL[a.market] ? ` <span class="badge">${MARKET_LABEL[a.market]}</span>` : ""} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
+          <div class="top"><span class="sym">${esc(sym.replace(/USDT$|USDC$|PERP$/, ""))}${MARKET_LABEL[a.market] ? ` <span class="badge">${MARKET_LABEL[a.market]}</span>` : ""} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
           <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
           <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>${dirTag(x)}`).join(" ")}</div>
           ${list.some((x) => x.weaker) ? `<div class="small muted">${list.filter((x) => x.weaker).map((x) => `${x.entry}: cleaner on ${x.weaker.tf}, which isn't passing your rules yet`).join(" · ")}</div>` : ""}
@@ -472,7 +482,7 @@
     e.preventDefault();
     let sym = $("checkSym").value.trim().toUpperCase().replace(/\.P$/, "").replace(/^BYBIT:/, "");
     if (!sym) return;
-    if (!sym.endsWith("USDT")) sym += "USDT";
+    if (!/(USDT|USDC|PERP)$/.test(sym)) sym += "USDT";
     // v0.10.0: perp if Bybit lists one, otherwise the spot pair
     if (!state.cat.has(sym)) {
       try {
@@ -633,7 +643,7 @@
   $("stratSwitch").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { if (!state.running && b.dataset.strat !== state.saved.strategy) setStrategy(b.dataset.strat); }));
   function buildToggles() {
     $("tfToggles").innerHTML = G.PRESETS.map((p) => `<button class="chip" data-tf="${p.entry}" aria-pressed="${state.saved.enabled.includes(p.entry)}" title="${p.entry} entry · ${p.backup} backup · ${p.context} context">${p.entry}</button>`).join("");
-    $("mktToggles").innerHTML = [["perp", "Crypto perps"], ["tradfi", "TradFi"], ["spot", "Spot"]].map(([k, n]) => `<button class="chip" data-mkt="${k}" aria-pressed="${!!state.saved.markets[k]}" title="${{ perp: "Bybit USDT perpetuals on crypto coins", tradfi: "Stocks, commodities, forex and other TradFi contracts (and xStock spot tokens when Spot is on)", spot: "Bybit USDT spot pairs (only coins that aren't already scanned as perps)" }[k]}">${n}</button>`).join("");
+    $("mktToggles").innerHTML = [["perp", "USDT perps"], ["usdc", "USDC perps"], ["tradfi", "TradFi"], ["spot", "Spot"]].map(([k, n]) => `<button class="chip" data-mkt="${k}" aria-pressed="${!!state.saved.markets[k]}" title="${{ perp: "Bybit USDT perpetuals on crypto coins", usdc: "Bybit USDC perpetuals (coins that aren't already scanned as USDT perps)", tradfi: "Stocks, commodities, forex and other TradFi contracts (and xStock spot tokens when Spot is on)", spot: "Bybit USDT spot pairs (only coins that aren't already scanned as perps)" }[k]}">${n}</button>`).join("");
     $("mktToggles").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
       const k = b.dataset.mkt, on = !state.saved.markets[k];
       if (!on && Object.entries(state.saved.markets).filter(([x, v]) => v && x !== k).length === 0) return; // keep at least one
@@ -667,7 +677,7 @@
   // v0.5.6: buttons work regardless of the filter — A-grade only, or both lists (A-grade first, then Be aware).
   function tvGroups() {
     if (isTrend()) { const s = state.saved.trendScan; if (!s) return null; const g = trendGroups(s); const t = (l) => l.map((r) => tvSym(r.symbol));
-      return { a: t(g.Entry), b: t([...g.Exit, ...g["In trade"], ...g.Watch]), la: "Entries", lb: "Exits, in trade, watch" }; }
+      return { a: t([...g.Entry, ...g["Entry likely"]]), b: t([...g.Exit, ...g["In trade"], ...g.Watch]), la: "Entries (incl. likely)", lb: "Exits, in trade, watch" }; }
     const s = state.saved.scan; if (!s) return null; const g = groupScan(s); const t = (l) => l.map(([sym]) => tvSym(sym)); return { a: t(g["A-grade"]), b: t(g["Be aware"]), la: "A-grade", lb: "Be aware" };
   }
   async function tvCopy(both) {
