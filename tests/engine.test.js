@@ -169,12 +169,19 @@ t("smaller timeframes sort first (owner, 18 Dec): 16H before Daily", () => {
   const a = { entry: "16H", grade: "A-grade", stage: "In the zone", bonuses: {} }, b = { entry: "Daily", grade: "A-grade", stage: "Approaching", bonuses: {} };
   eq([a, b].sort(G.sortAlerts)[0].entry, "16H");
 });
-t("1H long against a trending 12H short is flagged and sorted after a same-grade alert (EDGE, 10 Dec)", () => {
+t("1H long against a trending 4H short is flagged and sorted after a same-grade alert (EDGE, 10 Dec)", () => {
   const mk = (entry, direction, alert) => ({ entry, direction, alert, entryTrend: true, grade: "A-grade", stage: "In the zone", bonuses: {} });
-  const res = [mk("1H", "Long", true), mk("12H", "Short", false), mk("4H", "Short", true)];
+  const res = [mk("1H", "Long", true), mk("4H", "Short", false), mk("2H", "Short", true)];
   G.markAgainst(res);
-  eq(res[0].against, "12H short"); eq(res[2].against, null);
-  eq([res[0], res[2]].sort(G.sortAlerts)[0].entry, "4H");
+  eq(res[0].against, "2H short"); eq(res[2].against, null);
+  eq([res[0], res[2]].sort(G.sortAlerts)[0].entry, "2H");
+});
+t("no 'against' warning from a far-off higher TF: 2H long vs 2D/Daily short (owner, 20 Dec, APT)", () => {
+  const mk = (entry, direction, alert) => ({ entry, direction, alert, entryTrend: true, grade: "A-grade", stage: "In the zone", bonuses: {} });
+  const res = [mk("2H", "Long", true), mk("2D", "Short", false), mk("Daily", "Short", false)];
+  G.markAgainst(res); eq(res[0].against, null);
+  const res2 = [mk("2H", "Long", true), mk("8H", "Short", false), mk("2D", "Short", false)];
+  G.markAgainst(res2); eq(res2[0].against, "8H short");
 });
 t("sort order: Approaching before Through the zone; 16H/2D not pushed down; quality breaks ties (owner, 10 Dec)", () => {
   const mk = (entry, stage, age, cycles) => ({ entry, stage, grade: "A-grade", bonuses: {}, persist: { age, side60: 0.9, slope30: 0.9, cycles } });

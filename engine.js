@@ -44,7 +44,8 @@
     birthCandles: 5,         // a shock candle within this many candles of the trend's start counts as a spike (v0.4)
     messyOverlap: 0.6, messyProgress: 4, messyWick: 0.6,   // reject thresholds (last 30 candles; overlap = average shared range)
     // v0.4 persistence (tuned on 12 exported charts, 10 Dec): see quality()
-    persist: { minAge: 30, minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9 },
+    persist: { minAge: 30, minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9, sideSinceStart: false },
+    againstMaxRatio: 4, // v0.10.4: "against the X trend" warning only from higher TFs up to 4× the entry TF
   };
   // v0.3 — liquidity (R38, R40): flat candles (high = low) mean nobody is trading.
   // Low-TF entries are strict; 8H and above tolerate a little thin low-TF trading.
@@ -465,7 +466,9 @@
     // Fails (sideways / not moving in and out / AVGO): 10–22 candles, 43–70%, 53–90%.
     const P = CFG.persist;
     let age = 0; for (let i = n; i >= 0 && e10[i] > e20[i]; i--) age++;
-    const w60 = Math.min(60, n), w30 = Math.min(30, n);
+    // v0.10.4 (owner, 20 Dec, APT 2H): count closes on the trend side only since the trend began (EMAs in order),
+    // not over a fixed 60 candles, so a sideways spell BEFORE a fresh clean trend doesn't hold it back.
+    const w60 = Math.min(P.sideSinceStart ? Math.max(P.minAge, Math.min(60, age)) : 60, n), w30 = Math.min(30, n);
     let side = 0; for (let i = n - w60; i <= n; i++) if (closedL[i].c > e20[i]) side++;
     const side60 = side / (w60 + 1);
     let up = 0; for (let i = n - w30 + 1; i <= n; i++) if (e20[i] > e20[i - 1]) up++;
@@ -728,8 +731,11 @@
   function markAgainst(results) {
     for (const r of results) {
       if (!r.alert) continue;
-      const opp = results.filter((o) => o.entryTrend && o.direction && o.direction !== r.direction && TF[o.entry].ms > TF[r.entry].ms)
-        .sort((x, y) => TF[y.entry].ms - TF[x.entry].ms)[0];
+      // v0.10.4 (owner, 20 Dec: "the 2d against the 1h or 2h is too far away anyway. Even against the daily a lot of the
+      // time"): only an opposite trend on a NEARBY higher TF (up to againstMaxRatio × the entry TF, e.g. 2H ↔ 8H) counts.
+      const opp = results.filter((o) => o.entryTrend && o.direction && o.direction !== r.direction && TF[o.entry].ms > TF[r.entry].ms
+          && TF[o.entry].ms <= TF[r.entry].ms * CFG.againstMaxRatio)
+        .sort((x, y) => TF[x.entry].ms - TF[y.entry].ms)[0];
       r.against = opp ? `${opp.entry} ${opp.direction.toLowerCase()}` : null;
     }
   }
