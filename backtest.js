@@ -19,6 +19,8 @@
   const ENTRY_KEYS = ["spikeMult", "closeFracWon", "closeFrac", "maxZone", "fibMax", "againstN", "makerPct", "takerPct", "slipPct", "twoN", "grades", "dirMode"]; // need a re-run of the replay
   function loadJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } }
   function saveJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or blocked */ } }
+  // v0.11.0: same entry-pullback setting as the scanner (3 by default, or 2 if switched back in the app)
+  G.CFG.entryPullbackCandles = (loadJSON("gpth-v1", {}).entryPull) || 3;
   const saved = loadJSON(STORE, {});
   const opts = { ...BT.DEFAULTS, months: "12", coins: "100", tfs: DEFAULT_TFS, ...saved };
   if (!BT.PLANS[opts.exitPlan]) { if (/C$/.test(opts.exitPlan)) opts.trailMethod = "confirmed"; opts.exitPlan = BT.PLANS[opts.exitPlan.replace(/C$/, "")] ? opts.exitPlan.replace(/C$/, "") : "trail"; }

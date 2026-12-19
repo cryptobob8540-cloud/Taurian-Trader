@@ -23,6 +23,9 @@
   state.saved.chart = { symbol: "BTCUSDT", tf: state.saved.chart?.tf || "4H" };
   state.saved.showAll ??= false;
   state.saved.strategy ??= "cradle";
+  // v0.11.0 (owner, 20 Dec): entry-chart pullbacks need 3 candles (backup 2). Switchable so missed trades can be compared.
+  state.saved.entryPull ??= 3;
+  G.CFG.entryPullbackCandles = state.saved.entryPull;
   const isTrend = () => state.saved.strategy === "trend";
   // v0.7.2 (owner, 14 Dec): take profit on/off, and quality filters (1 year+ of daily history, minimum 24h turnover).
   state.saved.trendOpts = { tp: true, minHistory: true, minTurnover: 10e6, ...(state.saved.trendOpts || {}) };
@@ -622,13 +625,13 @@
   }
 
   // ---------- Controls ----------
-  function uiRunning(on) { $("scanBtn").disabled = on; $("stopBtn").hidden = !on; document.querySelectorAll("#tfToggles button, #stratSwitch button").forEach((b) => (b.disabled = on)); }
+  function uiRunning(on) { $("scanBtn").disabled = on; $("stopBtn").hidden = !on; document.querySelectorAll("#tfToggles button, #stratSwitch button, #pullToggle").forEach((b) => (b.disabled = on)); }
   // v0.7: switch between the Cradle scanner and the Trend Following scanner. Each keeps its own last scan.
   function setStrategy(m) {
     state.saved.strategy = m; save();
     $("stratSwitch").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.strat === m)));
     const tr = m === "trend";
-    $("tfToggles").hidden = tr; $("btLink").hidden = tr; $("checkTf").hidden = tr; $("checkAt").hidden = tr; $("checkAtLbl").hidden = tr; $("trendOpts").hidden = !tr;
+    $("tfToggles").hidden = tr; $("pullToggle").hidden = tr; $("btLink").hidden = tr; $("checkTf").hidden = tr; $("checkAt").hidden = tr; $("checkAtLbl").hidden = tr; $("trendOpts").hidden = !tr;
     $("showA").textContent = tr ? "Signals only" : "A-grade only";
     $("showAll").textContent = tr ? "Everything" : "Everything that qualifies";
     $("tvCopy").textContent = tr ? "Copy entries" : "Copy A-grade";
@@ -654,6 +657,12 @@
       state.saved.enabled = on ? state.saved.enabled.filter((x) => x !== tf) : [...state.saved.enabled, tf];
       b.setAttribute("aria-pressed", String(!on)); save();
     }));
+    const syncPull = () => { $("pullToggle").textContent = `Entry pullbacks: ${state.saved.entryPull}+ candles`; $("pullToggle").setAttribute("aria-pressed", String(state.saved.entryPull === 3)); };
+    syncPull();
+    $("pullToggle").addEventListener("click", () => {
+      if (state.running) return;
+      state.saved.entryPull = state.saved.entryPull === 3 ? 2 : 3; G.CFG.entryPullbackCandles = state.saved.entryPull; save(); syncPull();
+    });
     $("chartTf").innerHTML = CHART_TF.map(([n]) => `<option>${n}</option>`).join("");
     $("chartTf").addEventListener("change", (e) => { state.saved.chart.tf = e.target.value; save(); renderChart(); });
   }

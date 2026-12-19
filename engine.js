@@ -9,6 +9,9 @@
   // ---------- Tunable constants (all provisional; tune on real examples) ----------
   const CFG = {
     pivotSide: 2,            // candles each side of a swing point (also enforces 2-candle pullbacks)
+    minPullbackCandles: 2,   // backup charts (and default): a pullback must take at least this many candles
+    entryPullbackCandles: 3, // v0.11.0 (owner, 20 Dec): on the ENTRY chart, earlier pullbacks in the trend need 3 candles.
+                             // The latest pullback (the one being entered on) still only needs 2, so alerts aren't later.
     minSwingTypical: 0.75,   // a swing leg must move at least this many typical candles
     typicalLookback: 20,     // typical candle = median range of the last N closed candles
     approachTypical: 3,      // "approaching" = within this many typical candles of the near EMA (v0.3: wider, owner wants to know earlier)
@@ -154,7 +157,7 @@
   // Swing high: higher than `pivotSide` candles each side. Requiring 2 candles after the high that fail to
   // exceed it is what makes a one-candle pullback NOT count as a swing (Rulebook §5, HYPER 2H).
   // Swings are then made to alternate high/low, and legs smaller than `minSwingTypical` are merged away.
-  function swings(bars, typ) {
+  function swings(bars, typ, minPull = CFG.minPullbackCandles) {
     const p = CFG.pivotSide, raw = [];
     const start = Math.max(p, bars.length - CFG.structureLookback);
     for (let i = start; i < bars.length - p; i++) {
@@ -176,7 +179,8 @@
         if ((s.type === "H" && s.p >= last.p) || (s.type === "L" && s.p <= last.p)) alt[alt.length - 1] = s;
       } else alt.push(s);
     }
-    // Rulebook §5: a pullback (swing high -> swing low, in the long view) must take at least 2 candles.
+    // Rulebook §5: a pullback (swing high -> swing low, in the long view) must take at least 2 candles
+    // (minPull; 3 on the entry chart from v0.11.0, except the latest pullback, which stays at 2).
     // Shorter "pullbacks" (incl. one candle that is both the high and the low) are not swings: drop the pair.
     // A rally leg (low -> high) just needs two different candles.
     let seq = alt, changed = true;
@@ -186,7 +190,9 @@
         const a = seq[k - 1], b = seq[k];
         // pullback candles = candles after the high up to the low, plus the high's own candle if it is already red
         const pullCandles = a.type === "H" ? (b.i - a.i) + (bars[a.i].c < bars[a.i].o ? 1 : 0) : 0;
-        if ((a.type === "H" && pullCandles < 2) || (a.type === "L" && b.i - a.i < 1)) {
+        const latest = a.type === "H" && !seq.slice(k).some((x) => x.type === "H");
+        const need = latest ? Math.min(2, minPull) : minPull;
+        if ((a.type === "H" && pullCandles < need) || (a.type === "L" && b.i - a.i < 1)) {
           seq = seq.filter((x) => x !== a && x !== b);
           // re-alternate after removal
           const re = [];
@@ -284,7 +290,7 @@
     const need = opts.context ? CFG.minContext : CFG.minClosed;
     if (closed.length < need) return { pass: false, checks: [{ name: "History", pass: false, detail: `Only ${closed.length} closed candles (need ${need})` }] };
     const typ = typicalRange(closed);
-    const sw = swings(closed, typ);
+    const sw = swings(closed, typ, opts.minPull);
     const st = structureLong(closed, sw);
     const checks = [{ name: "Structure", pass: st.pass, detail: st.detail }];
     if (!opts.context) {
@@ -569,7 +575,7 @@
     const M = (bars) => (long ? bars : mirror(bars));
     const E = M(raw.entry), B = M(raw.backup), C = M(raw.context);
 
-    const te = trendCheck(E, {}), tb = trendCheck(B, {}), tc = trendCheck(C, { context: true });
+    const te = trendCheck(E, { minPull: CFG.entryPullbackCandles }), tb = trendCheck(B, {}), tc = trendCheck(C, { context: true });
     te.checks.forEach((c) => res.checks.push({ tf: preset.entry, ...c }));
     tb.checks.forEach((c) => res.checks.push({ tf: preset.backup, ...c }));
     tc.checks.forEach((c) => res.checks.push({ tf: preset.context, ...c, name: "Context structure" }));

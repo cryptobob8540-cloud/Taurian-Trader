@@ -1,6 +1,8 @@
 /* Backtest engine tests. Run: node tests/bt.test.js */
 "use strict";
 const fs = require("fs"), path = require("path"), G = require("../engine.js"), BT = require("../bt.js");
+// v0.11.0: these examples were checked by the owner under the 2-candle entry rule; the 3-candle rule is tested separately.
+G.CFG.entryPullbackCandles = 2;
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { cond ? pass++ : fail++; console.log(`  ${cond ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); };
 const near = (a, b, tol) => Math.abs(a - b) <= tol;

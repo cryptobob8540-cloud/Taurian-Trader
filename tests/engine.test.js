@@ -2,6 +2,8 @@
  * Synthetic charts shaped like the owner's examples (Screenshot log R31–R56). */
 "use strict";
 const G = require("../engine.js");
+// v0.11.0: these examples were checked by the owner under the 2-candle entry rule; the 3-candle rule is tested separately.
+G.CFG.entryPullbackCandles = 2;
 let pass = 0, fail = 0;
 function t(name, fn) { try { fn(); pass++; console.log("  ok  " + name); } catch (e) { fail++; console.log("  FAIL " + name + "\n       " + e.message); } }
 function eq(a, b, msg) { if (a !== b) throw new Error(`${msg || ""} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); }
@@ -258,6 +260,27 @@ console.log("Trending as one (owner, 19 Dec): many coins forming the same setup 
     const res = Array.from({ length: 40 }, (_, i) => mk("S" + i, "2H", "Short", T0 + i * 10 * 72e5));
     G.applyMarketAsOne(res); ok(res.every((r) => !r.bonuses.marketAsOne.met));
   });
+}
+
+console.log("Entry-chart pullbacks need 3 candles, backup 2 (owner, 20 Dec, option A)");
+{
+  // Uptrend with an earlier 2-candle pullback and a latest 2-candle pullback. Long view.
+  const mk = (path) => path.map(([h, l], i) => ({ t: i, o: l, h, l, c: h - 0.1, closed: true }));
+  const P = [];
+  let base = 10;
+  const up = (n) => { for (let k = 0; k < n; k++) { base += 1; P.push([base + 0.5, base - 0.5]); } };
+  const down = (n) => { for (let k = 0; k < n; k++) { base -= 0.8; P.push([base + 0.5, base - 0.5]); } };
+  up(4); down(4); up(5); down(2); up(5); down(2); up(1); up(1); // last up(2) confirms the latest low
+  const bars = mk(P);
+  const lows = (n) => G.swings(bars, 1, n).filter((s) => s.type === "L").length;
+  t("2-candle minimum keeps the earlier 2-candle pullback", () => eq(lows(2) > lows(3), true));
+  t("3-candle minimum drops the earlier 2-candle pullback but keeps the latest one", () => { const sw = G.swings(bars, 1, 3); const lastL = sw.filter((s) => s.type === "L").pop(); eq(lastL.i >= bars.length - 4, true); });
+  const fs = require("fs"), path = require("path");
+  const IVMS = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
+  const ev = (file) => { const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", file))); const native = {}; for (const iv in d.bybitRows) if (IVMS[iv]) native[iv] = G.parseBybit(d.bybitRows[iv], IVMS[iv], d.now); return G.evaluate(d.symbol, G.PRESETS.find((p) => p.entry === d.entry), { native, now: d.now }); };
+  G.CFG.entryPullbackCandles = 3;
+  t("Known trade-off: LTC 2H (owner's clean trend) is rejected under the 3-candle rule", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.grade, "Reject"); console.log("        reason: " + r.qualityNotes.join("; ")); });
+  G.CFG.entryPullbackCandles = 2;
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

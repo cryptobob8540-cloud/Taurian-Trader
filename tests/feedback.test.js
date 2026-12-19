@@ -1,6 +1,8 @@
 /* Feedback module tests (pure parts). Run: node tests/feedback.test.js */
 "use strict";
 const fs = require("fs"), path = require("path"), G = require("../engine.js"), F = require("../feedback.js");
+// v0.11.0: these examples were checked by the owner under the 2-candle entry rule; the 3-candle rule is tested separately.
+G.CFG.entryPullbackCandles = 2;
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { cond ? pass++ : fail++; console.log(`  ${cond ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); };
 const IV = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
