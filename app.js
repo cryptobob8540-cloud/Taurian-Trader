@@ -26,6 +26,10 @@
   // v0.11.0 (owner, 20 Dec): entry-chart pullbacks need 3 candles (backup 2). Switchable so missed trades can be compared.
   state.saved.entryPull ??= 3;
   G.CFG.entryPullbackCandles = state.saved.entryPull;
+  // v0.11.2 (owner, 20 Dec, APT 2H: "lets try both"): judge closes above/below the 20 EMA since the trend began
+  // instead of over the last 60 candles. Off by default; switchable to compare.
+  state.saved.sideSinceStart ??= false;
+  G.CFG.persist.sideSinceStart = state.saved.sideSinceStart;
   const isTrend = () => state.saved.strategy === "trend";
   // v0.7.2 (owner, 14 Dec): take profit on/off, and quality filters (1 year+ of daily history, minimum 24h turnover).
   state.saved.trendOpts = { tp: true, minHistory: true, minTurnover: 10e6, ...(state.saved.trendOpts || {}) };
@@ -662,6 +666,12 @@
     $("pullToggle").addEventListener("click", () => {
       if (state.running) return;
       state.saved.entryPull = state.saved.entryPull === 3 ? 2 : 3; G.CFG.entryPullbackCandles = state.saved.entryPull; save(); syncPull();
+    });
+    const syncSide = () => { $("sideToggle").textContent = `Trend side: ${state.saved.sideSinceStart ? "since trend start" : "last 60 candles"}`; $("sideToggle").setAttribute("aria-pressed", String(state.saved.sideSinceStart)); };
+    syncSide();
+    $("sideToggle").addEventListener("click", () => {
+      if (state.running) return;
+      state.saved.sideSinceStart = !state.saved.sideSinceStart; G.CFG.persist.sideSinceStart = state.saved.sideSinceStart; save(); syncSide();
     });
     $("chartTf").innerHTML = CHART_TF.map(([n]) => `<option>${n}</option>`).join("");
     $("chartTf").addEventListener("change", (e) => { state.saved.chart.tf = e.target.value; save(); renderChart(); });
