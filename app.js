@@ -27,8 +27,9 @@
   state.saved.entryPull ??= 3;
   G.CFG.entryPullbackCandles = state.saved.entryPull;
   // v0.11.2 (owner, 20 Dec, APT 2H: "lets try both"): judge closes above/below the 20 EMA since the trend began
-  // instead of over the last 60 candles. Off by default; switchable to compare.
-  state.saved.sideSinceStart ??= false;
+  // instead of over the last 60 candles. Switchable to compare.
+  // v0.11.3 (owner, 20 Dec: "update the app to the scan from the start of the trend. Its way more accurate"): now the default.
+  if (state.saved.sideVer !== 1) { state.saved.sideSinceStart = true; state.saved.sideVer = 1; }
   G.CFG.persist.sideSinceStart = state.saved.sideSinceStart;
   const isTrend = () => state.saved.strategy === "trend";
   // v0.7.2 (owner, 14 Dec): take profit on/off, and quality filters (1 year+ of daily history, minimum 24h turnover).

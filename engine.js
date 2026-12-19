@@ -44,7 +44,7 @@
     birthCandles: 5,         // a shock candle within this many candles of the trend's start counts as a spike (v0.4)
     messyOverlap: 0.6, messyProgress: 4, messyWick: 0.6,   // reject thresholds (last 30 candles; overlap = average shared range)
     // v0.4 persistence (tuned on 12 exported charts, 10 Dec): see quality()
-    persist: { minAge: 30, minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9, sideSinceStart: false },
+    persist: { minAge: 30, minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9, sideSinceStart: true },
     againstMaxRatio: 4, // v0.10.4: "against the X trend" warning only from higher TFs up to 4× the entry TF
   };
   // v0.3 — liquidity (R38, R40): flat candles (high = low) mean nobody is trading.
@@ -370,6 +370,14 @@
     const lowsQ = sw.filter((s) => s.type === "L");
     let start = lowsQ.length ? lowsQ[Math.max(0, lowsQ.length - 3)].i : n - 60;
     start = Math.min(n, Math.max(20, n - 120, start));
+    // v0.11.3 (owner, 20 Dec, BAT 2H: "scan from the start of the trend"): with sideSinceStart on, overshoots are only
+    // counted from the trend's start (the candle before the 10 EMA crossed the 20), so the dump BEFORE the trend
+    // (reached once 3-candle pullbacks drop the small swings) isn't read as an overshooting return.
+    let trendStartQ = -1;
+    if (CFG.persist.sideSinceStart) {
+      let ageQ = 0; for (let i = n; i >= 0 && e10[i] > e20[i]; i--) ageQ++;
+      trendStartQ = n - ageQ;
+    }
     const seg = closedL.slice(start);
     const notes = [];
     // cycles: away -> return -> away
@@ -390,7 +398,7 @@
         const need = Math.max(CFG.minPullbackTypical * typ, CFG.minPullbackShare * (awayHigh - legBase));
         if (touch && awayHigh - b.l >= need) { state = "returned"; flagged = false; retHigh = awayHigh; legBase = b.l; }
       } else if (state === "returned" && away && b.h > retHigh) { cycles++; state = "away"; awayHigh = b.h; }
-      if (state === "returned" && !flagged && b.c < e20[i] - CFG.overshootTypical * typ) { overshoots++; flagged = true; }
+      if (state === "returned" && !flagged && i >= trendStartQ && b.c < e20[i] - CFG.overshootTypical * typ) { overshoots++; flagged = true; }
     }
     // v0.3: erratic history (R50, R15) — shock candles or repeated wicky spikes anywhere in the recent history,
     // measured against that history's own typical candle so an old volatile spell isn't excused.

@@ -235,6 +235,15 @@ console.log("Owner's good-trend examples (16 Dec, as-of exports)");
   t("TNSR 2H (19 Oct): near-equal highs in a tidy sideways patch don't restart the trend, so the 12 Oct top spike is ignored → A-grade", () => {
     const r = ev("TNSRUSDT_2H_asof_2026-10-19-13-00.json"); eq(r.grade, "A-grade"); eq(r.alert, true);
   });
+  t("v0.11.3 BAT 2H & APT 2H (owner Valid, 20 Dec): A-grade with 3-candle entry pullbacks when counted from the trend start; Be aware the old way", () => {
+    G.CFG.entryPullbackCandles = 3;
+    try {
+      eq(G.CFG.persist.sideSinceStart, true);
+      eq(ev("BATUSDT_2H_2026-12-19-22-31.json").grade, "A-grade"); eq(ev("APTUSDT_2H_2026-12-19-19-27.json").grade, "A-grade");
+      G.CFG.persist.sideSinceStart = false;
+      eq(ev("BATUSDT_2H_2026-12-19-22-31.json").grade, "Be aware"); eq(ev("APTUSDT_2H_2026-12-19-19-27.json").grade, "Be aware");
+    } finally { G.CFG.persist.sideSinceStart = true; G.CFG.entryPullbackCandles = 2; }
+  });
   t("LTC 2H (25 Oct, owner's clean trend) is an A-grade short", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.direction, "Short"); eq(r.grade, "A-grade"); });
 }
 

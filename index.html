@@ -115,7 +115,7 @@
   <h1>
     <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
     <span>TAURIAN <span class="accent">TRADER</span></span>
-    <span class="small muted" id="appVersion" style="font-weight:400;letter-spacing:0">v0.11.2</span>
+    <span class="small muted" id="appVersion" style="font-weight:400;letter-spacing:0">v0.11.3</span>
   </h1>
   <div class="tfs" id="stratSwitch" aria-label="Strategy to scan">
     <button class="chip" data-strat="cradle" title="Cradle pullbacks on your chosen timeframes">Cradle</button>
@@ -126,7 +126,7 @@
   <div class="tfs" id="mktToggles" aria-label="Markets to scan"></div>
   <div class="tfs" id="tfToggles" aria-label="Entry timeframes to scan"></div>
   <button class="chip" id="pullToggle" title="Entry chart: earlier pullbacks in the trend must last at least 3 candles (backup charts and the pullback you enter on still need 2). Click to switch back to 2.">Entry pullbacks: 3+ candles</button>
-  <button class="chip" id="sideToggle" title="A-grade needs 65%+ of closes on the trend side of the 20 EMA. Last 60 candles (default) or only since the trend started (lets fresh clean trends like APT 2H reach A-grade; also let BZ 8H and HYPER 2D through in testing). Rescan after switching.">Trend side: last 60 candles</button>
+  <button class="chip" id="sideToggle" title="A-grade needs 65%+ of closes on the trend side of the 20 EMA. Since the trend started (default from v0.11.3; also ignores overshoots from before the trend, BAT 2H) or over the last 60 candles (the old way). Rescan after switching.">Trend side: since trend start</button>
   <a href="backtest.html" id="btLink" class="small" title="Test the strategy on past candles (separate page; doesn't change the scanner)">Backtest →</a>
   <a href="feedback.html" id="fbLink" class="small" title="Your Manual Assessments of Cradle alerts: stats, history and exports">Feedback →</a>
   <span id="progress"></span>
