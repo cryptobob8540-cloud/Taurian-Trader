@@ -211,8 +211,14 @@ console.log("Cleaner timeframe flag (owner, 16 Dec: ARX/RE 2H vs 4H; same rules 
       const r = run(f); eq(r.alert, true);
       const four = r.respectAll.find((x) => x.tf === "4H"), best = [...r.respectAll].sort((a, b) => b.score - a.score)[0];
       eq(best.tf, "4H"); eq(four.through, 0); ok(r.respect.through > 0, "2H had closes through the 20 EMA");
-      eq(four.contextOk, false); eq(four.eligible, false); eq(r.cleaner, null); // and RE 3H (Reject) doesn't count either
-      eq(r.weaker && r.weaker.tf, "4H"); // v0.9.2: hidden from the list (owner: "yeah hide them. Its just noise")
+      eq(four.contextOk, false); eq(four.eligible, false);
+      if (f.startsWith("RE")) {
+        // v0.11.5 (min trend age 20): RE 3H is now a full A-grade alert and respects the zone better, so 2H points to 3H
+        eq(r.cleaner && r.cleaner.tf, "3H"); eq(r.weaker, null);
+      } else {
+        eq(r.cleaner, null);
+        eq(r.weaker && r.weaker.tf, "4H"); // v0.9.2: hidden from the list (owner: "yeah hide them. Its just noise")
+      }
       ok(r.respectAll.every((x) => ["1H", "2H", "3H", "4H"].includes(x.tf)), "only nearby timeframes compared");
     });
   }
@@ -243,6 +249,11 @@ console.log("Owner's good-trend examples (16 Dec, as-of exports)");
       G.CFG.persist.sideSinceStart = false;
       eq(ev("BATUSDT_2H_2026-12-19-22-31.json").grade, "Be aware"); eq(ev("APTUSDT_2H_2026-12-19-19-27.json").grade, "Be aware");
     } finally { G.CFG.persist.sideSinceStart = true; G.CFG.entryPullbackCandles = 2; }
+  });
+  t("v0.11.5 STRK 4H (22 Dec): Daily context Low 0.0245 -> HH 0.0726 -> HL 0.0362 passes; the old rule said 'No higher high'", () => {
+    const ctx = () => ev("STRKUSDT_4H_2026-12-21-18-16.json").checks.find((x) => x.name === "Context structure");
+    eq(ctx().pass, true); ok(/higher high 0\.072560/.test(ctx().detail), ctx().detail);
+    G.CFG.contextLowHHHL = false; try { eq(ctx().pass, false); } finally { G.CFG.contextLowHHHL = true; }
   });
   t("LTC 2H (25 Oct, owner's clean trend) is an A-grade short", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.direction, "Short"); eq(r.grade, "A-grade"); });
 }

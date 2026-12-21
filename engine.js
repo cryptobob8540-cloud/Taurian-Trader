@@ -44,7 +44,9 @@
     birthCandles: 5,         // a shock candle within this many candles of the trend's start counts as a spike (v0.4)
     messyOverlap: 0.6, messyProgress: 4, messyWick: 0.6,   // reject thresholds (last 30 candles; overlap = average shared range)
     // v0.4 persistence (tuned on 12 exported charts, 10 Dec): see quality()
-    persist: { minAge: 30, minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9, sideSinceStart: true },
+    persist: { minAge: 20, // v0.11.5 (owner, 22 Dec): 20 candles is enough for HH-HL-HH-HL (was 30)
+                minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9, sideSinceStart: true },
+    contextLowHHHL: true,  // v0.11.5 (owner, 22 Dec, STRK): context passes on Low → HH → rising HLs (Rulebook §4)
     againstMaxRatio: 4, // v0.10.4: "against the X trend" warning only from higher TFs up to 4× the entry TF
   };
   // v0.3 — liquidity (R38, R40): flat candles (high = low) mean nobody is trading.
@@ -250,6 +252,26 @@
     return { pass: true, detail: `${w("Higher low", "Lower high")} ${P(L2.p)} ${w(">", "<")} ${P(L1.p)}, ${w("higher high", "lower low")} made`, L1, L2, highs, lows };
   }
 
+  // v0.11.5 (owner, 22 Dec, STRK 4H / Daily context; Rulebook §4 "Uptrend = Low → Higher High → Higher Low", §5 an
+  // internal lower high inside the pullback is fine if no prior swing low breaks): the context TF passes when its
+  // latest higher high (a swing high above the one before it) is followed only by RISING lows, all above the low that
+  // started that higher high, with no closed candle below the latest low since. A slow bleed of lower lows still fails.
+  function contextLowHHHL(bars, sw) {
+    const highs = sw.filter((s) => s.type === "H");
+    for (let k = highs.length - 1; k >= 1; k--) {
+      const HH = highs[k];
+      if (!(HH.p > highs[k - 1].p)) continue;
+      const base = [...sw].reverse().find((s) => s.type === "L" && s.i < HH.i);
+      const after = sw.filter((s) => s.type === "L" && s.i > HH.i);
+      if (!base || !after.length) return null;
+      for (let j = 0; j < after.length; j++) if (!(after[j].p > (j ? after[j - 1].p : base.p))) return null;
+      const L2 = after[after.length - 1];
+      if (bars.slice(L2.i + 1).some((b) => b.closed && b.l < L2.p)) return null;
+      return { pass: true, detail: `${w("Low", "High")} ${P(base.p)} → ${w("higher high", "lower low")} ${P(HH.p)} → ${w("higher low", "lower high")} ${P(after[0].p)}${after.length > 1 ? ` (then ${P(L2.p)})` : ""}`, L1: base, L2, highs, lows: sw.filter((s) => s.type === "L") };
+    }
+    return null;
+  }
+
   // ---------- MACD convergence (long) ----------
   // Rulebook §3: at price's higher highs, the MACD line also makes a higher high. Lows don't matter for longs.
   function convergenceLong(bars, sw, macd) {
@@ -292,7 +314,8 @@
     if (closed.length < need) return { pass: false, checks: [{ name: "History", pass: false, detail: `Only ${closed.length} closed candles (need ${need})` }] };
     const typ = typicalRange(closed);
     const sw = swings(closed, typ, opts.minPull);
-    const st = structureLong(closed, sw);
+    let st = structureLong(closed, sw);
+    if (opts.context && !st.pass && CFG.contextLowHHHL) { const alt = contextLowHHHL(closed, sw); if (alt) st = alt; }
     const checks = [{ name: "Structure", pass: st.pass, detail: st.detail }];
     if (!opts.context) {
       const closes = closed.map((b) => b.c), e10 = ema(closes, 10), e20 = ema(closes, 20), n = closed.length - 1;
