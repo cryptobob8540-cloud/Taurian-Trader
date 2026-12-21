@@ -255,6 +255,18 @@ console.log("Owner's good-trend examples (16 Dec, as-of exports)");
     eq(ctx().pass, true); ok(/higher high 0\.072560/.test(ctx().detail), ctx().detail);
     G.CFG.contextLowHHHL = false; try { eq(ctx().pass, false); } finally { G.CFG.contextLowHHHL = true; }
   });
+  t("v0.11.6 CARV 1H short (22 Dec): pullback still running + 4H High 0.02162 -> LH 0.02147 -> LL = A-grade alert in the zone", () => {
+    const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "CARVUSDT_4H_2026-12-21-18-30.json"))); const native = {};
+    for (const iv in d.bybitRows) if (IVMS[iv]) native[iv] = G.parseBybit(d.bybitRows[iv], IVMS[iv], d.now);
+    const one = () => G.evaluate(d.symbol, G.PRESETS.find((p) => p.entry === "1H"), { native, now: d.now });
+    G.CFG.entryPullbackCandles = 3; // live setting
+    try {
+    const r = one(); eq(r.alert, true); eq(r.grade, "A-grade"); eq(r.stage, "In the zone");
+    ok(r.checks.some((c) => c.tf === "4H" && /0\.021470 < 0\.021620/.test(c.detail)), "4H lower high under the 18 Dec high");
+    G.CFG.outsideBarSwing = false; try { eq(one().alert, false); } finally { G.CFG.outsideBarSwing = true; }
+    G.CFG.pullbackStillRunning = false; try { eq(one().alert, false); } finally { G.CFG.pullbackStillRunning = true; }
+    } finally { G.CFG.entryPullbackCandles = 2; }
+  });
   t("LTC 2H (25 Oct, owner's clean trend) is an A-grade short", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.direction, "Short"); eq(r.grade, "A-grade"); });
 }
 

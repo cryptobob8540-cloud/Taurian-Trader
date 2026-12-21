@@ -47,6 +47,8 @@
     persist: { minAge: 20, // v0.11.5 (owner, 22 Dec): 20 candles is enough for HH-HL-HH-HL (was 30)
                 minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9, sideSinceStart: true },
     contextLowHHHL: true,  // v0.11.5 (owner, 22 Dec, STRK): context passes on Low → HH → rising HLs (Rulebook §4)
+    pullbackStillRunning: true, // v0.11.6 (owner, 22 Dec, CARV 1H): going past the last swing mid-pullback just extends the pullback
+    outsideBarSwing: true,      // v0.11.6 (owner, 22 Dec, CARV 4H): a candle that is both swing high and low keeps its bigger end
     againstMaxRatio: 4, // v0.10.4: "against the X trend" warning only from higher TFs up to 4× the entry TF
   };
   // v0.3 — liquidity (R38, R40): flat candles (high = low) mean nobody is trading.
@@ -196,6 +198,14 @@
         const latest = a.type === "H" && !seq.slice(k).some((x) => x.type === "H");
         const need = latest ? Math.min(2, minPull) : minPull;
         if ((a.type === "H" && pullCandles < need) || (a.type === "L" && b.i - a.i < 1)) {
+          // v0.11.6 (owner, 22 Dec, CARV 4H): one big candle can be both a swing high and a swing low. Dropping both
+          // lost CARV's 18 Dec high (0.02162), so its lower high read as a higher high. Keep the end with the bigger
+          // leg to its other neighbour and drop only the other one.
+          const prevS = seq[k - 2], nextS = seq[k + 1];
+          if (CFG.outsideBarSwing && a.i === b.i && prevS && nextS) {
+            const legA = Math.abs(a.p - prevS.p), legB = Math.abs(b.p - nextS.p);
+            seq = seq.filter((x) => x !== (legA < legB ? a : b));
+          } else
           seq = seq.filter((x) => x !== a && x !== b);
           // re-alternate after removal
           const re = [];
@@ -248,6 +258,14 @@
     }
     // no closed candle has broken below the latest swing low since it formed
     const broken = bars.slice(L2.i + 1).some((b) => b.closed && b.l < L2.p);
+    // v0.11.6 (owner, 22 Dec, CARV 1H short): if no new high has been made since L2, the pullback is still running and
+    // L2 was only a pause in it. Going past L2 just extends the pullback; the trend only breaks past L1 (Rulebook §5).
+    if (broken && CFG.pullbackStillRunning) {
+      const legHigh = Math.max(...bars.slice(L1.i, L2.i + 1).map((b) => b.h));
+      const after = bars.slice(L2.i + 1).filter((b) => b.closed);
+      const newHigh = after.some((b) => b.h > legHigh), runLow = Math.min(...after.map((b) => b.l));
+      if (!newHigh && runLow > L1.p) return { pass: true, detail: `${w("Higher low", "Lower high")} so far ${P(runLow)} ${w(">", "<")} ${P(L1.p)} (pullback still running), ${w("higher high", "lower low")} made`, L1, L2: { ...L2, p: runLow }, highs, lows };
+    }
     if (broken) return { pass: false, detail: `Price closed a candle ${w("below the last higher low", "above the last lower high")} ${P(L2.p)}` };
     return { pass: true, detail: `${w("Higher low", "Lower high")} ${P(L2.p)} ${w(">", "<")} ${P(L1.p)}, ${w("higher high", "lower low")} made`, L1, L2, highs, lows };
   }
