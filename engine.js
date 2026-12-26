@@ -32,6 +32,9 @@
     marketAsOneMin: 5,       // v0.10.2: ≥ 5 coins (incl. this one) on the same TF and direction ...
     marketAsOneCandles: 2,   // ... whose current leg made its fresh low/high within 2 candles of each other
     // v0.3 — alert window (R36, R44, R53): from the first candle off a fresh extreme until the cradle triggers.
+    structFromTurn: true,  // v0.12.1 (owner, 27 Dec, STRK): highs from before the trend turned don't have to be beaten
+    backupLowHighHL: true, // v0.12.1 (owner, 27 Dec, STRK 16H): backup passes on Low → High → Higher Low
+    zoneFromDeepest: true, // v0.12.1 (owner, 27 Dec, STRK 4H): sideways count starts at the pullback's deepest point so far
     maxZoneCandles: 6,       // more closed candles than this in/around the zone without a new extreme = sideways, wait
     // v0.3 — cleanliness (R31, R35, R50, R51, R55)
     minPullbackTypical: 1.5, // a return only counts as a pullback if price dropped this far from the away high (not EMA drift)
@@ -42,7 +45,7 @@
     maxSpikes: 2,            // more wicky spikes than this in the history = erratic, reject
     extremeWickMaxTypical: 6, // earlier flush-extreme wicks are exempt only up to this size (v0.4)
     birthCandles: 5,         // a shock candle within this many candles of the trend's start counts as a spike (v0.4)
-    messyOverlap: 0.6, messyProgress: 4, messyWick: 0.6,   // reject thresholds (last 30 candles; overlap = average shared range)
+    messyOverlap: 0.6, messyProgress: 4, messyWick: 0.65, // v0.12.1 (STRK 8H at 61%; no labelled chart changes)   // reject thresholds (last 30 candles; overlap = average shared range)
     // v0.4 persistence (tuned on 12 exported charts, 10 Dec): see quality()
     persist: { minAge: 20, // v0.11.5 (owner, 22 Dec): 20 candles is enough for HH-HL-HH-HL (was 30)
                 minSide: 0.65, minSlope: 0.85, youngNet: 5, youngEff: 0.35, youngSlope: 0.9, sideSinceStart: true },
@@ -245,7 +248,7 @@
   // ---------- Structure (long) ----------
   // Rulebook §5: uptrend = a higher high and a higher low, and no lower low since. Internal lower highs are fine
   // as long as no earlier swing low is broken. Returns {pass, detail, lows, highs, hh}.
-  function structureLong(bars, sw) {
+  function structureLong(bars, sw, turn = -1) {
     const highs = sw.filter((s) => s.type === "H"), lows = sw.filter((s) => s.type === "L");
     if (lows.length < 2 || highs.length < 1) return { pass: false, detail: "Not enough confirmed swings yet" };
     const L2 = lows[lows.length - 1], L1 = lows[lows.length - 2];
@@ -254,7 +257,9 @@
     const before = highs.filter((h) => h.i < L1.i);
     const afterL1 = bars.slice(L1.i + 1).filter((b) => b.closed);
     const highAfter = afterL1.length ? Math.max(...afterL1.map((b) => b.h)) : -Infinity;
-    if (before.length) {
+    // v0.12.1 (owner, 27 Dec, STRK 8H/16H): if L1 is where the trend turned (or earlier), highs from before the turn
+    // belong to the old move, not this trend: the first leg of a new trend doesn't have to beat them (Rulebook §5).
+    if (before.length && !(CFG.structFromTurn && turn >= 0 && L1.i <= turn)) {
       const ref = before[before.length - 1].p;
       if (!(highAfter > ref)) return { pass: false, detail: `No ${w("higher high", "lower low")}: ${P(highAfter)} has not ${w("beaten", "broken below")} ${P(ref)}` };
     }
@@ -283,13 +288,36 @@
       if (!(HH.p > highs[k - 1].p)) continue;
       const base = [...sw].reverse().find((s) => s.type === "L" && s.i < HH.i);
       const after = sw.filter((s) => s.type === "L" && s.i > HH.i);
-      if (!base || !after.length) return null;
+      if (!base) return null;
+      if (!after.length) continue; // v0.12.1: newest higher high has no pullback low yet: judge the one before it
       for (let j = 0; j < after.length; j++) if (!(after[j].p > (j ? after[j - 1].p : base.p))) return null;
       const L2 = after[after.length - 1];
       if (bars.slice(L2.i + 1).some((b) => b.closed && b.l < L2.p)) return null;
       return { pass: true, detail: `${w("Low", "High")} ${P(base.p)} → ${w("higher high", "lower low")} ${P(HH.p)} → ${w("higher low", "lower high")} ${P(after[0].p)}${after.length > 1 ? ` (then ${P(L2.p)})` : ""}`, L1: base, L2, highs, lows: sw.filter((s) => s.type === "L") };
     }
     return null;
+  }
+
+  // v0.12.1 (owner, 27 Dec, STRK 16H: "As long as there is a low then High then higher low its fine for a back up"):
+  // the backup TF passes on its latest swing low → a swing high → a higher low (confirmed, or the pullback running
+  // since that high staying above the low), with no closed candle below that low since. No need to beat older highs.
+  function backupLowHighHL(bars, sw) {
+    const lows = sw.filter((s) => s.type === "L"), highs = sw.filter((s) => s.type === "H");
+    if (!lows.length || !highs.length) return null;
+    const lastL = lows[lows.length - 1], lastH = highs[highs.length - 1];
+    let L, H, HL;
+    if (lastH.i > lastL.i) { // low → high, pullback running
+      L = lastL; H = lastH;
+      const after = bars.slice(H.i + 1).filter((b) => b.closed);
+      if (!after.length) return null;
+      HL = Math.min(...after.map((b) => b.l));
+    } else { // low → high → confirmed higher low
+      if (lows.length < 2) return null;
+      L = lows[lows.length - 2]; H = [...highs].reverse().find((h) => h.i > L.i && h.i < lastL.i); HL = lastL.p;
+      if (!H || bars.slice(lastL.i + 1).some((b) => b.closed && b.l < lastL.p)) return null;
+    }
+    if (!(HL > L.p)) return null;
+    return { pass: true, detail: `${w("Low", "High")} ${P(L.p)} → ${w("high", "low")} ${P(H.p)} → ${w("higher low", "lower high")} ${P(HL)}${lastH.i > lastL.i ? " so far" : ""}`, L1: L, L2: { i: lastL.i, p: HL }, highs, lows };
   }
 
   // ---------- MACD convergence (long) ----------
@@ -334,8 +362,15 @@
     if (closed.length < need) return { pass: false, checks: [{ name: "History", pass: false, detail: `Only ${closed.length} closed candles (need ${need})` }] };
     const typ = typicalRange(closed);
     const sw = swings(closed, typ, opts.minPull);
-    let st = structureLong(closed, sw);
+    let turnS = -1;
+    if (CFG.structFromTurn) {
+      const cl = closed.map((b) => b.c), a10 = ema(cl, 10), a20 = ema(cl, 20), nn = closed.length - 1;
+      let ag = 0; for (let i = nn; i >= 0 && a10[i] > a20[i]; i--) ag++;
+      if (ag > 0) { const lw = sw.filter((x) => x.type === "L" && x.i <= nn - ag + 1); turnS = lw.length ? lw[lw.length - 1].i : -1; }
+    }
+    let st = structureLong(closed, sw, turnS);
     if (opts.context && !st.pass && CFG.contextLowHHHL) { const alt = contextLowHHHL(closed, sw); if (alt) st = alt; }
+    if (opts.backup && !st.pass && CFG.backupLowHighHL) { const alt = backupLowHighHL(closed, sw); if (alt) st = alt; }
     const checks = [{ name: "Structure", pass: st.pass, detail: st.detail }];
     if (!opts.context) {
       const closes = closed.map((b) => b.c), e10 = ema(closes, 10), e20 = ema(closes, 20), n = closed.length - 1;
@@ -389,7 +424,11 @@
       if (firstTouch < 0 && b.l <= e10[k]) firstTouch = k;
       else if (firstTouch >= 0 && b.c > e10[k] + CFG.awayTypical * typ) return out("Left the zone", "The pullback already reached the zone and price has moved away again: too late, wait for the next leg");
     }
-    const zoneCandles = firstTouch < 0 ? 0 : n - firstTouch;
+    let zoneFrom = firstTouch;
+    // v0.12.1 (owner, 27 Dec, STRK 4H): a pullback that keeps easing deeper into the zone is still a pullback, not
+    // sideways. Count the "around the zone" candles from the pullback's lowest low (highest high on a short) so far.
+    if (CFG.zoneFromDeepest && firstTouch >= 0) { let d = firstTouch; for (let k = firstTouch; k < n; k++) if (barsL[k].closed && barsL[k].l < barsL[d].l - 0.1 * typ) d = k; /* clearly deeper, not an equal low */ zoneFrom = d; }
+    const zoneCandles = firstTouch < 0 ? 0 : n - zoneFrom;
     if (zoneCandles > CFG.maxZoneCandles) return out("Sideways", `${zoneCandles} candles around the zone without a new ${w("high", "low")}: wait for the next leg`);
 
     // the live candle
@@ -650,7 +689,7 @@
     const M = (bars) => (long ? bars : mirror(bars));
     const E = M(raw.entry), B = M(raw.backup), C = M(raw.context);
 
-    const te = trendCheck(E, { minPull: CFG.entryPullbackCandles }), tb = trendCheck(B, {}), tc = trendCheck(C, { context: true });
+    const te = trendCheck(E, { minPull: CFG.entryPullbackCandles }), tb = trendCheck(B, { backup: true }), tc = trendCheck(C, { context: true });
     te.checks.forEach((c) => res.checks.push({ tf: preset.entry, ...c }));
     tb.checks.forEach((c) => res.checks.push({ tf: preset.backup, ...c }));
     tc.checks.forEach((c) => res.checks.push({ tf: preset.context, ...c, name: "Context structure" }));

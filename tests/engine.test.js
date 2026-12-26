@@ -274,6 +274,21 @@ console.log("Owner's good-trend examples (16 Dec, as-of exports)");
     G.CFG.pullbackStillRunning = false; try { eq(one().alert, false); } finally { G.CFG.pullbackStillRunning = true; }
     } finally { G.CFG.entryPullbackCandles = 2; }
   });
+  t("v0.12.1 STRK 4H long (27 Dec): a pullback still easing deeper into the zone isn't 'Sideways'", () => {
+    G.CFG.entryPullbackCandles = 3;
+    try {
+      const r = ev("STRKUSDT_4H_2026-12-26-23-35.json"); eq(r.alert, true); eq(r.grade, "A-grade"); eq(r.stage, "In the zone");
+      // owner: "on the 8h its a banger!" — 4H, 6H, 8H all A-grade in the zone; the one-TF pick shows the 8H
+      const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "STRKUSDT_4H_2026-12-26-23-35.json"))); const native = {};
+      for (const iv in d.bybitRows) if (IVMS[iv]) native[iv] = G.parseBybit(d.bybitRows[iv], IVMS[iv], d.now);
+      const all = G.PRESETS.map((p) => G.evaluate(d.symbol, p, { native, now: d.now })); G.markCleanerTf(all);
+      const shown = all.filter((x) => x.alert && !x.cleaner && !x.weaker).map((x) => x.entry); eq(shown.join(), "8H");
+      // owner: backup "should be read from here" — 16H Low 0.0375 (17 Dec) → high 0.06835 → higher low, not the 7 Dec spike
+      const b16 = all.find((x) => x.entry === "8H").checks.find((c) => c.tf === "16H" && c.name === "Structure");
+      eq(b16.pass, true); ok(/^Low 0\.037500 → high 0\.068350 → higher low/.test(b16.detail), b16.detail);
+      G.CFG.zoneFromDeepest = false; try { eq(ev("STRKUSDT_4H_2026-12-26-23-35.json").stage, "Sideways"); } finally { G.CFG.zoneFromDeepest = true; }
+    } finally { G.CFG.entryPullbackCandles = 2; }
+  });
   t("LTC 2H (25 Oct, owner's clean trend) is an A-grade short", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.direction, "Short"); eq(r.grade, "A-grade"); });
 }
 
