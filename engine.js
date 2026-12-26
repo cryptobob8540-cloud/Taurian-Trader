@@ -49,6 +49,8 @@
     contextLowHHHL: true,  // v0.11.5 (owner, 22 Dec, STRK): context passes on Low → HH → rising HLs (Rulebook §4)
     pullbackStillRunning: true, // v0.11.6 (owner, 22 Dec, CARV 1H): going past the last swing mid-pullback just extends the pullback
     outsideBarSwing: true,      // v0.11.6 (owner, 22 Dec, CARV 4H): a candle that is both swing high and low keeps its bigger end
+    fromTurn: true, turnMinCandles: 20, turnCyclesFull: false, // v0.12.0 (owner, 27 Dec): judge the trend from where it turned
+    oneTfPick: true, // v0.12.0 (owner, 27 Dec, CC): one timeframe per coin and direction
     againstMaxRatio: 4, // v0.10.4: "against the X trend" warning only from higher TFs up to 4× the entry TF
   };
   // v0.3 — liquidity (R38, R40): flat candles (high = low) mean nobody is trading.
@@ -419,6 +421,17 @@
       let ageQ = 0; for (let i = n; i >= 0 && e10[i] > e20[i]; i--) ageQ++;
       trendStartQ = n - ageQ;
     }
+    // v0.12.0 (owner, 22/27 Dec, CARV: "Its from the red vertical line"): the trend starts where it TURNED — the last
+    // swing low (swing high on a short) at or before the 10 EMA crossed the 20. With CFG.fromTurn on, cycles, erratic
+    // candles, messiness and the "normal" candle size are all judged only from that point.
+    let turn = -1;
+    if (CFG.fromTurn) {
+      let ageT = 0; for (let i = n; i >= 0 && e10[i] > e20[i]; i--) ageT++;
+      const cross = n - ageT + 1;
+      const before = (sw || []).filter((s) => s.type === "L" && s.i <= cross);
+      turn = before.length ? before[before.length - 1].i : Math.max(0, cross - 1);
+      start = CFG.turnCyclesFull ? Math.max(0, Math.min(n, turn)) : Math.max(start, Math.min(n, turn));
+    }
     const seg = closedL.slice(start);
     const notes = [];
     // cycles: away -> return -> away
@@ -436,7 +449,11 @@
       if (state === "seek" && away) { state = "away"; awayHigh = b.h; }
       else if (state === "away") {
         awayHigh = Math.max(awayHigh, b.h);
-        const need = Math.max(CFG.minPullbackTypical * typ, CFG.minPullbackShare * (awayHigh - legBase));
+        // v0.12.0: from the turn, the first leg can be the whole trend so far; measure the pullback against the leg
+        // since the latest swing low instead, so a long first leg doesn't hide every return after it.
+        let lb = legBase;
+        if (CFG.turnCyclesFull && turn >= 0) { const sl = lowsQ.filter((x) => x.i < i && x.i >= start).pop(); if (sl) lb = Math.max(lb, sl.p); }
+        const need = Math.max(CFG.minPullbackTypical * typ, CFG.minPullbackShare * (awayHigh - lb));
         if (touch && awayHigh - b.l >= need) { state = "returned"; flagged = false; retHigh = awayHigh; legBase = b.l; }
       } else if (state === "returned" && away && b.h > retHigh) { cycles++; state = "away"; awayHigh = b.h; }
       if (state === "returned" && !flagged && i >= trendStartQ && b.c < e20[i] - CFG.overshootTypical * typ) { overshoots++; flagged = true; }
@@ -475,10 +492,15 @@
     // v0.6.2 (owner, 13 Dec, HEI 8H): only forgive what came before once the trend has settled — at least
     // CFG.settledSwings more higher lows (lower highs on a short) after the chain's start. Otherwise look back 120.
     const settled = chainLows.length && chainLows.length - 1 - c0 >= CFG.settledSwings;
-    const trendFrom = settled ? Math.max(h0, chainLows[c0].i + 1) : h0;
+    // v0.12.0: never from before the turn; the ZKC rule (after the start of a settled chain of higher lows) still applies
+    const chainFrom = settled ? Math.max(h0, chainLows[c0].i + 1) : h0;
+    const trendFrom = turn >= 0 ? Math.max(turn + 1, settled ? chainFrom : 0) : chainFrom;
     // "Normal" for freak/wild checks = median of the last 120 candles, so a chaotic stretch can't hide itself
     // by inflating the recent typical size (HEI 8H: pump looked 3.7× recent but 5.6× normal).
-    const base = median(hist.map((b) => b.h - b.l));
+    // v0.12.0: "normal" candle = the SMALLER of the trend's own median (since the turn) and the last 120's, so neither a
+    // wild old spell (SAHARA 2D) nor a wild new trend (BAN 2H) can hide big candles by inflating "normal".
+    const base120 = median(hist.map((b) => b.h - b.l));
+    const base = turn >= 0 ? Math.min(base120, median(closedL.slice(Math.min(turn, n - CFG.turnMinCandles + 1)).map((b) => b.h - b.l))) : base120;
     let shock = null, freak = null, spikes = 0, wild = 0;
     for (let i = Math.max(trendFrom, n - CFG.wildLook + 1); i <= n; i++) if (closedL[i].h - closedL[i].l >= CFG.wildRangeTypical * base) wild++;
     for (let i = trendFrom; i <= n; i++) {
@@ -497,14 +519,15 @@
       else if (r >= CFG.spikeRangeTypical * typH && wick >= CFG.spikeWickShare) spikes++;
     }
     // messy: EMA crossings, overlap with little progress, or wick-dominated candles over the last 30
-    const look = closedL.slice(-30), le10 = e10.slice(-30), le20 = e20.slice(-30);
+    const lookN = turn >= 0 ? Math.min(30, Math.max(CFG.turnMinCandles, n - turn + 1)) : 30;
+    const look = closedL.slice(-lookN), le10 = e10.slice(-lookN), le20 = e20.slice(-lookN);
     let crosses = 0; for (let i = 1; i < look.length; i++) if ((le10[i] > le20[i]) !== (le10[i - 1] > le20[i - 1])) crosses++;
     // overlap = how much of each pair of neighbouring candles' combined range they share (0 = stepping cleanly, 1 = same range)
     const ov = []; for (let i = 1; i < look.length; i++) { const a = look[i], p = look[i - 1], u = Math.max(a.h, p.h) - Math.min(a.l, p.l); ov.push(u > 0 ? Math.max(0, Math.min(a.h, p.h) - Math.max(a.l, p.l)) / u : 1); }
     const overlapShare = ov.reduce((s, x) => s + x, 0) / Math.max(1, ov.length);
     const wickShare = median(look.map((b) => { const r = b.h - b.l; return r > 0 ? (r - Math.abs(b.c - b.o)) / r : 1; }));
     const progress = (look[look.length - 1].c - look[0].c) / typ;
-    const messyWhy = crosses >= 3 ? `EMAs crossed ${crosses} times in 30 candles`
+    const messyWhy = crosses >= 3 ? `EMAs crossed ${crosses} times in ${lookN} candles`
       : overlapShare > CFG.messyOverlap && progress < CFG.messyProgress ? `crowded, overlapping candles (${pct(overlapShare)} overlap) with little progress`
       : wickShare > CFG.messyWick ? `candles are mostly wick (median ${pct(wickShare)})` : "";
     const messy = !!messyWhy;
@@ -775,6 +798,21 @@
         .filter((x) => x.tf !== r.entry && !x.isAlert && x.ownTrend && x.touches >= CFG.respectMinTouches && mine && x.score >= mine.score + CFG.respectMargin)
         .sort((a, b) => b.score - a.score)[0];
       r.weaker = rival || null;
+    }
+    // v0.12.0 (owner, 27 Dec, CC: 4H said "listed on the 8H", 6H said "listed on the 8H", but the 8H itself wasn't
+    // listed): pick ONE timeframe per coin and direction and stick with it. Alerts on neighbouring timeframes (each
+    // within 2× of the next) form one group; the shown timeframe is the one that respects the zone best (ties → the
+    // smaller TF), and every other alert in the group is listed on it.
+    if (!CFG.oneTfPick) return;
+    for (const dir of ["Long", "Short"]) {
+      const al = results.filter((r) => r.alert && r.direction === dir && !r.weaker && r.respect).sort((a, b) => TF[a.entry].ms - TF[b.entry].ms);
+      const groups = []; for (const r of al) { const g = groups[groups.length - 1]; if (g && TF[r.entry].ms <= TF[g[g.length - 1].entry].ms * 2) g.push(r); else groups.push([r]); }
+      for (const g of groups) {
+        const el = g.filter((r) => r.respect.touches >= CFG.respectMinTouches);
+        if (g.length < 2 || !el.length) { for (const r of g) r.cleaner = null; continue; }
+        const win = el.reduce((b, r) => (r.respect.score > b.respect.score ? r : b));
+        for (const r of g) r.cleaner = r === win ? null : { tf: win.entry, ...win.respect, eligible: true, contextOk: !!win.trending, isAlert: true, ownTrend: !!win.entryTrend, stage: win.stage || null, grade: win.grade || null };
+      }
     }
   }
   function markAgainst(results) {

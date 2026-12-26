@@ -169,6 +169,13 @@ t("smaller timeframes sort first (owner, 18 Dec): 16H before Daily", () => {
   const a = { entry: "16H", grade: "A-grade", stage: "In the zone", bonuses: {} }, b = { entry: "Daily", grade: "A-grade", stage: "Approaching", bonuses: {} };
   eq([a, b].sort(G.sortAlerts)[0].entry, "16H");
 });
+t("v0.12.0 one timeframe per coin (owner, 27 Dec, CC): 4H, 6H, 8H alerts all point to the single best one, which is shown", () => {
+  const mk = (entry, score) => ({ entry, direction: "Long", alert: true, entryTrend: true, trending: true, grade: "A-grade", stage: "Approaching", respect: { score, touches: 12 } });
+  const res = [mk("4H", 0.6), mk("6H", 0.68), mk("8H", 0.7), mk("12H", 0.66)];
+  G.markCleanerTf(res);
+  eq(res[2].cleaner, null); eq(res[0].cleaner.tf, "8H"); eq(res[1].cleaner.tf, "8H"); eq(res[3].cleaner.tf, "8H");
+  const far = [mk("30m", 0.5), mk("4H", 0.9)]; G.markCleanerTf(far); eq(far[0].cleaner, null); // not neighbours: both stay
+});
 t("1H long against a trending 4H short is flagged and sorted after a same-grade alert (EDGE, 10 Dec)", () => {
   const mk = (entry, direction, alert) => ({ entry, direction, alert, entryTrend: true, grade: "A-grade", stage: "In the zone", bonuses: {} });
   const res = [mk("1H", "Long", true), mk("4H", "Short", false), mk("2H", "Short", true)];
@@ -246,9 +253,9 @@ console.log("Owner's good-trend examples (16 Dec, as-of exports)");
     try {
       eq(G.CFG.persist.sideSinceStart, true);
       eq(ev("BATUSDT_2H_2026-12-19-22-31.json").grade, "A-grade"); eq(ev("APTUSDT_2H_2026-12-19-19-27.json").grade, "A-grade");
-      G.CFG.persist.sideSinceStart = false;
+      G.CFG.persist.sideSinceStart = false; G.CFG.fromTurn = false;
       eq(ev("BATUSDT_2H_2026-12-19-22-31.json").grade, "Be aware"); eq(ev("APTUSDT_2H_2026-12-19-19-27.json").grade, "Be aware");
-    } finally { G.CFG.persist.sideSinceStart = true; G.CFG.entryPullbackCandles = 2; }
+    } finally { G.CFG.persist.sideSinceStart = true; G.CFG.fromTurn = true; G.CFG.entryPullbackCandles = 2; }
   });
   t("v0.11.5 STRK 4H (22 Dec): Daily context Low 0.0245 -> HH 0.0726 -> HL 0.0362 passes; the old rule said 'No higher high'", () => {
     const ctx = () => ev("STRKUSDT_4H_2026-12-21-18-16.json").checks.find((x) => x.name === "Context structure");
@@ -318,7 +325,7 @@ console.log("Entry-chart pullbacks need 3 candles, backup 2 (owner, 20 Dec, opti
   const IVMS = { "5": 3e5, "15": 9e5, "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
   const ev = (file) => { const d = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", file))); const native = {}; for (const iv in d.bybitRows) if (IVMS[iv]) native[iv] = G.parseBybit(d.bybitRows[iv], IVMS[iv], d.now); return G.evaluate(d.symbol, G.PRESETS.find((p) => p.entry === d.entry), { native, now: d.now }); };
   G.CFG.entryPullbackCandles = 3;
-  t("Known trade-off: LTC 2H (owner's clean trend) is rejected under the 3-candle rule", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.grade, "Reject"); console.log("        reason: " + r.qualityNotes.join("; ")); });
+  t("v0.12.0: LTC 2H (owner's clean trend) is A-grade again under the 3-candle rule once judged from the turn", () => { const r = ev("LTCUSDT_2H_asof_2026-10-25-15-00.json"); eq(r.grade, "A-grade"); });
   G.CFG.entryPullbackCandles = 2;
 }
 
