@@ -62,6 +62,17 @@ t("riskGrid picks the highest return within the drawdown limit", () => {
   eq(g.rows.length, 7); if (!g.best || g.best.maxDD > 0.1) throw new Error("best breaks the limit");
   if (g.rows.some((r) => r.maxDD <= 0.1 && r.end > g.best.end)) throw new Error("not the best");
 });
+t("deepest dip is recorded; leverage liquidates a trade whose low hits the liquidation price (owner, 31 Dec)", () => {
+  const p2 = path.slice(0, 85).map((x) => ({ ...x }));
+  const tr0 = TB.simulate(bars(path), "tp100", Z).trades[0], ei = Math.round(tr0.entryT / DAY);
+  // a wick 30% under the entry two days after the fill, then the same rally to the +100% take profit
+  const P = path.map((x) => ({ ...x })); P[ei + 2] = { ...P[ei + 2], l: tr0.entry * 0.7 };
+  const BB = bars(P);
+  const one = TB.simulate(BB, "tp100", Z).trades[0]; near(one.dip, -0.3, 1e-9); eq(one.why, "Take profit (+100%)");
+  const x3 = TB.simulate(BB, "tp100", { ...Z, leverage: 3 }).trades[0]; eq(x3.why, "Take profit (+100%)"); // liq ≈ −66%
+  const x5 = TB.simulate(BB, "tp100", { ...Z, leverage: 5 }).trades[0]; eq(x5.liquidated, true); near(x5.ret, -0.2, 1e-9); // liq ≈ −19.5%
+  const s = TB.stats([one, x5]); eq(s.liquidated, 1); near(s.dip20, 1);
+});
 t("minHistory: no entries before the coin has that many days of history", () => {
   eq(TB.simulate(B, "trail", { ...Z, minHistory: 150 }).trades.length, 0); eq(TB.simulate(B, "trail", { ...Z, minHistory: 60 }).trades.length, 1);
 });

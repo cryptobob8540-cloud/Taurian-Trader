@@ -15,10 +15,10 @@
 
   // ---------- settings ----------
   const DEF = { coins: "100", period: "0", minHistory: 365, takerPct: TB.DEFAULTS.takerPct, makerPct: TB.DEFAULTS.makerPct, stake: 100,
-    start: 10000, riskPct: 1, stopPct: 20, maxOpen: 5, topN: "50", maxExposure: 100, ddLimit: 25 };
+    leverage: "1", mmrPct: 0.5, start: 10000, riskPct: 1, stopPct: 20, maxOpen: 5, topN: "50", maxExposure: 100, ddLimit: 25 };
   let opts = { ...DEF };
   try { opts = { ...DEF, ...JSON.parse(localStorage.getItem(STORE) || "{}") }; } catch { /* blocked */ }
-  const NUM = ["minHistory", "takerPct", "makerPct", "stake", "start", "riskPct", "stopPct", "maxOpen", "maxExposure", "ddLimit"], SEL = ["coins", "period", "topN"];
+  const NUM = ["minHistory", "takerPct", "makerPct", "mmrPct", "stake", "start", "riskPct", "stopPct", "maxOpen", "maxExposure", "ddLimit"], SEL = ["coins", "period", "topN", "leverage"];
   const ACCT = ["start", "riskPct", "stopPct", "maxOpen", "topN", "maxExposure", "ddLimit"];
   const state = { coins: null, results: null, mode: "half", sort: "ret", running: false, ctrl: null, coinsKey: "" };
   function save() { try { localStorage.setItem(STORE, JSON.stringify(opts)); } catch { /* full */ } }
@@ -106,7 +106,7 @@
 
   function compute() {
     const fromT = +opts.period ? Date.now() - +opts.period * 30.44 * DAY : 0;
-    state.results = TB.runAll(state.coins, { fromT, minHistory: opts.minHistory, takerPct: opts.takerPct, makerPct: opts.makerPct, stake: opts.stake });
+    state.results = TB.runAll(state.coins, { fromT, minHistory: opts.minHistory, takerPct: opts.takerPct, makerPct: opts.makerPct, stake: opts.stake, leverage: +opts.leverage, mmrPct: opts.mmrPct });
     render();
   }
 
@@ -139,9 +139,15 @@
           ${row("Total profit without the top trade", (r) => r.top1.profit, usd, { cls: sign, sep: true })}
           ${row("Total profit without the top 3 trades", (r) => r.top3.profit, usd, { cls: sign })}
           ${row("Average per trade without the top 3", (r) => r.top3.expectancy, (v) => pct(v), { cls: sign })}
+          ${row("Average deepest dip from entry", (r) => r.stats.avgDip, (v) => pct(v), { cls: sign, sep: true })}
+          ${row("Worst dip from entry", (r) => r.stats.worstDip, (v) => pct(v, 0), { cls: sign })}
+          ${row("Trades that dipped past −20%", (r) => r.stats.dip20, (v) => (Number.isFinite(v) ? `${(v * 100).toFixed(0)}%` : "—"), { hi: false })}
+          ${row("Trades that dipped past −30%", (r) => r.stats.dip30, (v) => (Number.isFinite(v) ? `${(v * 100).toFixed(0)}%` : "—"), { hi: false })}
+          ${row("Trades that dipped past −50%", (r) => r.stats.dip50, (v) => (Number.isFinite(v) ? `${(v * 100).toFixed(0)}%` : "—"), { hi: false })}
+          ${row(`Liquidated at ${opts.leverage}x`, (r) => r.stats.liquidated || 0, String, { hi: false, cls: (v) => (v ? "neg" : "") })}
           ${row("Still open (not counted above)", (r) => r.open.length, String, { hi: false, sep: true })}
         </tbody></table>
-        <p class="note">Bold = best of the three. Returns include fees (taker ${opts.takerPct}%, maker ${opts.makerPct}%), no funding. Drawdown and streaks run in exit-date order across all coins. Past results on coins that still trade today, so delisted coins that crashed are missing; real results would likely be worse.</p>
+        <p class="note">Bold = best of the three. Returns include fees (taker ${opts.takerPct}%, maker ${opts.makerPct}%), no funding. ${+opts.leverage > 1 ? `At ${opts.leverage}x a trade is liquidated when a daily low falls ${((1 / +opts.leverage - opts.mmrPct / 100) * 100).toFixed(1)}% below its entry, losing its margin (on a take-profit day we assume the low came first).` : "At 1x nothing can be liquidated; dips only matter if they trigger the 20-day exit."} Drawdown and streaks run in exit-date order across all coins. Past results on coins that still trade today, so delisted coins that crashed are missing; real results would likely be worse.</p>
         <div class="legend">${TB.MODES.map((m) => `<span><i style="background:${COLORS[m.key]}"></i>${esc(m.name)}</span>`).join("")}</div>
         ${curves(R)}` : `<p class="note">No trades with these settings.</p>`}
       </div>
@@ -149,7 +155,7 @@
       <div class="panel">
         <div class="toolbar tabs">${TB.MODES.map((m) => `<button class="chip" data-mode="${m.key}" aria-pressed="${state.mode === m.key}">${esc(m.short)}</button>`).join("")}
           <span class="small muted">Sort:</span><select id="sortBy"><option value="ret">Biggest return</option><option value="worst">Biggest loss</option><option value="date">Newest</option></select></div>
-        <div class="scroll"><table><thead><tr><th>Coin</th><th>Entry</th><th>Exit</th><th class="num">Days</th><th class="num">Entry $</th><th class="num">Exit $</th><th class="num">Return</th><th class="num">Peak</th><th>How it ended</th></tr></thead>
+        <div class="scroll"><table><thead><tr><th>Coin</th><th>Entry</th><th>Exit</th><th class="num">Days</th><th class="num">Entry $</th><th class="num">Exit $</th><th class="num">Return</th><th class="num">Peak</th><th class="num">Deepest dip</th><th>How it ended</th></tr></thead>
           <tbody id="tradeRows">${tradeRows()}</tbody></table></div>
       </div>`;
     $("sortBy").value = state.sort;
@@ -195,8 +201,8 @@
     const r = state.results[state.mode];
     const list = [...r.open, ...r.trades];
     list.sort(state.sort === "worst" ? (a, b) => a.ret - b.ret : state.sort === "date" ? (a, b) => b.entryT - a.entryT : (a, b) => b.ret - a.ret);
-    return list.slice(0, 400).map((t) => `<tr${t.open ? ' class="skipped"' : ""} data-k="${esc(t.symbol)}"><td>${esc(t.symbol.replace(/USDT$/, ""))}</td><td>${day(t.entryT)}</td><td>${t.open ? "open" : day(t.exitT)}</td><td class="num">${t.days}</td><td class="num">${px(t.entry)}</td><td class="num">${px(t.exit)}</td><td class="num ${t.ret > 0 ? "pos" : "neg"}">${pct(t.ret)}</td><td class="num">${pct(t.peakRet, 0)}</td><td class="small">${esc(t.why)}</td></tr>`).join("")
-      + (list.length > 400 ? `<tr><td colspan="9" class="note">Showing 400 of ${list.length}.</td></tr>` : "");
+    return list.slice(0, 400).map((t) => `<tr${t.open ? ' class="skipped"' : ""} data-k="${esc(t.symbol)}"><td>${esc(t.symbol.replace(/USDT$/, ""))}</td><td>${day(t.entryT)}</td><td>${t.open ? "open" : day(t.exitT)}</td><td class="num">${t.days}</td><td class="num">${px(t.entry)}</td><td class="num">${px(t.exit)}</td><td class="num ${t.ret > 0 ? "pos" : "neg"}">${pct(t.ret)}</td><td class="num">${pct(t.peakRet, 0)}</td><td class="num ${t.dip <= -0.2 ? "neg" : ""}">${pct(t.dip, 0)}</td><td class="small ${t.liquidated ? "neg" : ""}">${esc(t.why)}</td></tr>`).join("")
+      + (list.length > 400 ? `<tr><td colspan="10" class="note">Showing 400 of ${list.length}.</td></tr>` : "");
   }
   function curves(R) {
     const W = 900, H = 220, pad = 56;

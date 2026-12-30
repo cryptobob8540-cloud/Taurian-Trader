@@ -79,7 +79,7 @@
     <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
     <span>TAURIAN <span class="accent">TRADER</span></span>
     <span class="tag">TREND BACKTEST</span>
-    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.13.1</span>
+    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.13.2</span>
   </h1>
   <button id="runBtn" class="primary">Run backtest</button>
   <button id="stopBtn" hidden>Stop</button>
@@ -97,6 +97,8 @@
       <div class="group-title">Costs</div>
       <div class="field"><label for="takerPct">Taker fee %<span class="hint">Entries and 20-day-low exits (market, next open)</span></label><input type="number" id="takerPct" step="0.005" min="0"></div>
       <div class="field"><label for="makerPct">Maker fee %<span class="hint">+100% take profit (limit order)</span></label><input type="number" id="makerPct" step="0.005" min="0"></div>
+      <div class="field"><label for="leverage">Leverage<span class="hint">A daily low past the liquidation price loses the whole margin</span></label><select id="leverage"><option value="1">1x (none)</option><option value="2">2x</option><option value="3">3x</option><option value="5">5x</option><option value="10">10x</option></select></div>
+      <div class="field"><label for="mmrPct">Maintenance margin %<span class="hint">Bybit's is about 0.5% on most coins</span></label><input type="number" id="mmrPct" step="0.1" min="0"></div>
       <div class="field"><label for="stake">Stake per trade $<span class="hint">Same size every trade, so coins are comparable</span></label><input type="number" id="stake" step="10" min="1"></div>
       <div class="group-title">Your account</div>
       <div class="field"><label for="start">Starting balance $</label><input type="number" id="start" step="1000" min="100"></div>

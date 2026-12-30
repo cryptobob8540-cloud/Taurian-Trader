@@ -24,6 +24,7 @@
   function simulate(closedBars, mode, o = {}) {
     const cfg = { ...T.CFG, ...o.cfg }, fee = { ...DEFAULTS, ...o };
     const tk = fee.takerPct / 100, mk = fee.makerPct / 100, tpMult = 1 + fee.tpPct / 100;
+    const lev = Math.max(1, +o.leverage || 1), mmr = (o.mmrPct ?? 0.5) / 100; // Bybit-style liquidation: entry × (1 − 1/leverage + maintenance margin)
     const c = closedBars.map((b) => b.c), avg = T.sma(c, cfg.smaLen);
     const first = Math.max(cfg.breakoutLen, cfg.smaLen - 1);
     const trades = [];
@@ -32,9 +33,14 @@
       const b = closedBars[i];
       if (pendExit && pos) close(i, b.o, "20-day closing low", tk);
       pendExit = false;
-      if (pendEntry && !pos) pos = { entryIdx: i, entryT: b.t, entry: b.o, tp: b.o * tpMult, left: 1, booked: 0, tpHit: false, peak: b.h };
+      if (pendEntry && !pos) pos = { entryIdx: i, entryT: b.t, entry: b.o, tp: b.o * tpMult, left: 1, booked: 0, tpHit: false, peak: b.h, trough: b.l, liq: b.o * (1 - 1 / lev + mmr) };
       pendEntry = false;
-      if (pos) pos.peak = Math.max(pos.peak, b.h);
+      if (pos) {
+        pos.peak = Math.max(pos.peak, b.h); pos.trough = Math.min(pos.trough, b.l);
+        // v0.13.2 (owner, 31 Dec): a dip can liquidate a leveraged position before it closes below the 20-day low.
+        // Checked before the take profit on the same day (we can't see which came first, so assume the worse).
+        if (lev > 1 && b.l <= pos.liq) { liquidate(i); }
+      }
       if (pos && i > pos.entryIdx && !pos.tpHit && mode !== "trail") {
         const px = b.o >= pos.tp ? b.o : b.h >= pos.tp ? pos.tp : null;
         if (px != null) {
@@ -51,7 +57,11 @@
       trades.push(mk_(pos, closedBars[i].t, px, pos.tpHit ? "Half at +100%, rest: " + why : why, pos.booked + pos.left * legRet, i - pos.entryIdx));
       pos = null; lastExit = i;
     }
-    function mk_(p, exitT, exit, why, ret, days) { return { entryT: p.entryT, entry: p.entry, exitT, exit, why, ret, days, tpHit: p.tpHit || why.startsWith("Take profit"), peak: p.peak, peakRet: p.peak / p.entry - 1 }; }
+    function liquidate(i) { // the remaining position loses its whole margin (1/leverage of its size)
+      trades.push({ ...mk_(pos, closedBars[i].t, pos.liq, pos.tpHit ? "Half at +100%, rest: LIQUIDATED" : "LIQUIDATED", pos.booked + pos.left * (-1 / lev), i - pos.entryIdx), liquidated: true });
+      pos = null; lastExit = i;
+    }
+    function mk_(p, exitT, exit, why, ret, days) { return { entryT: p.entryT, entry: p.entry, exitT, exit, why, ret, days, tpHit: p.tpHit || why.startsWith("Take profit"), peak: p.peak, peakRet: p.peak / p.entry - 1, dip: p.trough / p.entry - 1 }; }
     let open = null;
     if (pos) {
       const last = closedBars[closedBars.length - 1], legRet = (last.c * (1 - tk)) / (pos.entry * (1 + tk)) - 1;
@@ -76,6 +86,9 @@
       n, winRate: wins.length / n, avgWin: wins.length ? gw / wins.length : 0, avgLoss: losses.length ? -gl / losses.length : 0,
       expectancy: sum / n, profitFactor: gl > 0 ? gw / gl : Infinity, profit: sum * stake, maxDD: dd, worstStreak: worst,
       best: sorted[0], median: sorted[Math.floor(n / 2)], curve,
+      avgDip: trades.reduce((a, t) => a + (t.dip || 0), 0) / n, worstDip: Math.min(...trades.map((t) => t.dip ?? 0)),
+      dip20: trades.filter((t) => t.dip <= -0.2).length / n, dip30: trades.filter((t) => t.dip <= -0.3).length / n, dip50: trades.filter((t) => t.dip <= -0.5).length / n,
+      liquidated: trades.filter((t) => t.liquidated).length,
     };
   }
   // Same stats with the biggest k winners removed (shows whether a result rests on one or two monster trades).
