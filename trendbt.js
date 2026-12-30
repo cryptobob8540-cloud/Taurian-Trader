@@ -52,7 +52,7 @@
       }
       if (i < first) continue;
       if (pos) { if (c[i] < minPrev(c, i, cfg.exitLen)) pendExit = true; }
-      else if (i >= (o.minHistory || 0) && i - lastExit >= cfg.cooldown && c[i] > maxPrev(c, i, cfg.breakoutLen) && c[i] > avg[i]) pendEntry = true; // minHistory: like the scanner's 365-day filter, at the time
+      else if (i >= (o.minHistory || 0) && (!o.gate || o.gate(b.t)) && i - lastExit >= cfg.cooldown && c[i] > maxPrev(c, i, cfg.breakoutLen) && c[i] > avg[i]) pendEntry = true; // minHistory: like the scanner's 365-day filter, at the time
     }
     function close(i, px, why, f) {
       const legRet = (px * (1 - f)) / (pos.entry * (1 + tk)) - 1; // both fees counted
@@ -112,8 +112,19 @@
     return (k, t) => { const key = t; let a = cache.get(key); if (!a) { a = coins.map((_, j) => avg(j, t)); cache.set(key, a); } const me = a[k]; if (me < 0) return Infinity; let r = 0; for (const v of a) if (v > me) r++; return r; };
   }
 
+  // v0.13.5 (owner, 31 Dec): market filter — only take NEW entries while BTC's daily close is above its own N-day SMA
+  // (on the signal day). Open trades are managed as usual. Returns a gate(t) function, or null when off / no BTC data.
+  function btcGate(coins, smaLen) {
+    if (!smaLen) return null;
+    const btc = coins.find((c) => c.symbol === "BTCUSDT"); if (!btc) return null;
+    const cl = btc.bars.map((b) => b.c), avg = T.sma(cl, smaLen), ok = new Map();
+    btc.bars.forEach((b, i) => ok.set(b.t, Number.isFinite(avg[i]) ? cl[i] > avg[i] : true));
+    return (t) => (ok.has(t) ? ok.get(t) : true);
+  }
+
   function runAll(coins, o = {}) {
     const fromT = o.fromT || 0, out = {}, rankAt = turnoverRanker(coins);
+    const gate = btcGate(coins, +o.btcSma || 0); if (gate) o = { ...o, gate };
     for (const m of MODES) {
       const all = [], open = [];
       coins.forEach(({ symbol, bars, rank }, k) => {
@@ -169,6 +180,6 @@
     return { rows, best };
   }
 
-  const API = { MODES, DEFAULTS, simulate, stats, withoutTop, runAll, account, riskGrid, turnoverRanker };
+  const API = { MODES, DEFAULTS, simulate, stats, withoutTop, runAll, account, riskGrid, turnoverRanker, btcGate };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.TaurianTrendBT = API;
 })(typeof window !== "undefined" ? window : globalThis);

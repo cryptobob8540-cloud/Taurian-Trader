@@ -14,11 +14,11 @@
   const px = (x) => { const a = Math.abs(x); return a >= 100 ? x.toFixed(2) : a >= 1 ? x.toFixed(4) : x.toPrecision(5); };
 
   // ---------- settings ----------
-  const DEF = { coins: "100", period: "0", minHistory: 365, takerPct: TB.DEFAULTS.takerPct, makerPct: TB.DEFAULTS.makerPct, stake: 100,
+  const DEF = { coins: "100", period: "0", minHistory: 365, btcSma: "0", takerPct: TB.DEFAULTS.takerPct, makerPct: TB.DEFAULTS.makerPct, stake: 100,
     leverage: "1", mmrPct: 0.5, start: 10000, riskPct: 1, stopPct: 20, maxOpen: 5, topN: "50", rankBy: "then", maxExposure: 100, ddLimit: 25 };
   let opts = { ...DEF };
   try { opts = { ...DEF, ...JSON.parse(localStorage.getItem(STORE) || "{}") }; } catch { /* blocked */ }
-  const NUM = ["minHistory", "takerPct", "makerPct", "mmrPct", "stake", "start", "riskPct", "stopPct", "maxOpen", "maxExposure", "ddLimit"], SEL = ["coins", "period", "topN", "rankBy", "leverage"];
+  const NUM = ["minHistory", "takerPct", "makerPct", "mmrPct", "stake", "start", "riskPct", "stopPct", "maxOpen", "maxExposure", "ddLimit"], SEL = ["coins", "period", "btcSma", "topN", "rankBy", "leverage"];
   const ACCT = ["start", "riskPct", "stopPct", "maxOpen", "topN", "rankBy", "maxExposure", "ddLimit"];
   const state = { coins: null, results: null, mode: "half", sort: "ret", running: false, ctrl: null, coinsKey: "" };
   function save() { try { localStorage.setItem(STORE, JSON.stringify(opts)); } catch { /* full */ } }
@@ -82,7 +82,7 @@
     try {
       $("progress").textContent = "Loading the coin list…";
       let list = await universe(signal);
-      if (+opts.coins) list = list.slice(0, +opts.coins);
+      if (+opts.coins) { const btc = list.find((x) => x.symbol === "BTCUSDT"); list = list.slice(0, +opts.coins); if (btc && !list.includes(btc)) list.push(btc); } // BTC is always needed for the market filter
       const coins = []; let done = 0, failed = 0;
       let next = 0;
       async function worker() {
@@ -106,7 +106,7 @@
 
   function compute() {
     const fromT = +opts.period ? Date.now() - +opts.period * 30.44 * DAY : 0;
-    state.results = TB.runAll(state.coins, { fromT, minHistory: opts.minHistory, takerPct: opts.takerPct, makerPct: opts.makerPct, stake: opts.stake, leverage: +opts.leverage, mmrPct: opts.mmrPct });
+    state.results = TB.runAll(state.coins, { fromT, minHistory: opts.minHistory, takerPct: opts.takerPct, makerPct: opts.makerPct, stake: opts.stake, leverage: +opts.leverage, mmrPct: opts.mmrPct, btcSma: +opts.btcSma });
     render();
   }
 
@@ -147,7 +147,8 @@
           ${row(`Liquidated at ${opts.leverage}x`, (r) => r.stats.liquidated || 0, String, { hi: false, cls: (v) => (v ? "neg" : "") })}
           ${row("Still open (not counted above)", (r) => r.open.length, String, { hi: false, sep: true })}
         </tbody></table>
-        <p class="note">Bold = best of the three. Returns include fees (taker ${opts.takerPct}%, maker ${opts.makerPct}%), no funding. ${+opts.leverage > 1 ? `At ${opts.leverage}x a trade is liquidated when a daily low falls ${((1 / +opts.leverage - opts.mmrPct / 100) * 100).toFixed(1)}% below its entry, losing its margin (on a take-profit day we assume the low came first).` : "At 1x nothing can be liquidated; dips only matter if they trigger the 20-day exit."} Drawdown and streaks run in exit-date order across all coins. Past results on coins that still trade today, so delisted coins that crashed are missing; real results would likely be worse.</p>
+        ${+opts.btcSma && !state.coins.some((c) => c.symbol === "BTCUSDT") ? `<p class="note neg">Market filter is on but BTCUSDT wasn't downloaded, so it isn't applied.</p>` : ""}
+        <p class="note">${+opts.btcSma ? `<b>Market filter on:</b> new trades only while BTC closes above its ${opts.btcSma}-day SMA. ` : ""}Bold = best of the three. Returns include fees (taker ${opts.takerPct}%, maker ${opts.makerPct}%), no funding. ${+opts.leverage > 1 ? `At ${opts.leverage}x a trade is liquidated when a daily low falls ${((1 / +opts.leverage - opts.mmrPct / 100) * 100).toFixed(1)}% below its entry, losing its margin (on a take-profit day we assume the low came first).` : "At 1x nothing can be liquidated; dips only matter if they trigger the 20-day exit."} Drawdown and streaks run in exit-date order across all coins. Past results on coins that still trade today, so delisted coins that crashed are missing; real results would likely be worse.</p>
         <div class="legend">${TB.MODES.map((m) => `<span><i style="background:${COLORS[m.key]}"></i>${esc(m.name)}</span>`).join("")}</div>
         ${curves(R)}` : `<p class="note">No trades with these settings.</p>`}
       </div>

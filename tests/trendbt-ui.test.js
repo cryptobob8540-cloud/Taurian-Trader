@@ -8,7 +8,7 @@ function series(seed) { // ~3 years of daily candles with a few trends, newest f
     const t = NOW - (n - i) * DAY - (NOW % DAY); out.push([String(t), String(p * 0.995), String(p * 1.02), String(p * 0.98), String(p), "1", String(1e6 * seed)]); }
   return out.reverse();
 }
-const DATA = { AAAUSDT: series(1), BBBUSDT: series(2), CCCUSDT: series(3) };
+const DATA = { AAAUSDT: series(1), BBBUSDT: series(2), CCCUSDT: series(3), BTCUSDT: series(4) };
 (async () => {
   const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
   const failures = [];
@@ -39,6 +39,11 @@ const DATA = { AAAUSDT: series(1), BBBUSDT: series(2), CCCUSDT: series(3) };
     await page.fill("#takerPct", "0.5"); await page.press("#takerPct", "Tab");
     if ((await page.textContent(".cmp")) === before) failures.push(`${vp.name}: fee change didn't update`);
     if (kl !== calls) failures.push(`${vp.name}: settings change downloaded again`);
+    const c0 = await page.textContent(".cmp");
+    await page.selectOption("#btcSma", "200");
+    if (!/Market filter on/.test(await page.textContent("#results"))) failures.push(`${vp.name}: market filter note missing`);
+    if ((await page.textContent(".cmp")) === c0) failures.push(`${vp.name}: market filter didn't change the results`);
+    await page.selectOption("#btcSma", "0");
     await page.selectOption("#leverage", "10");
     if (!/Liquidated at 10x/.test(await page.textContent(".cmp"))) failures.push(`${vp.name}: leverage change didn't update`);
     await page.selectOption("#leverage", "1");

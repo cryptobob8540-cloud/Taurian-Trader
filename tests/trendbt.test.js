@@ -89,6 +89,13 @@ t("turnover rank at the time: a coin that was small then counts as small, even i
   const tr = [{ symbol: "NEW", rank: 0, rankThen: 1, entryT: 50 * D, exitT: 55 * D, ret: 1 }];
   eq(TB.account(tr, { topN: 1 }).taken, 0); eq(TB.account(tr, { topN: 1, rankBy: "today" }).taken, 1);
 });
+t("BTC market filter: no new entries while BTC closes below its SMA", () => {
+  const down = bars(Array.from({ length: B.length }, (_, i) => ({ c: 1000 - i }))); // BTC falling the whole time
+  const up = bars(Array.from({ length: B.length }, (_, i) => ({ c: 100 + i })));
+  eq(TB.runAll([{ symbol: "AAA", bars: B }, { symbol: "BTCUSDT", bars: down }], { ...Z, btcSma: 50 }).tp100.trades.filter((t) => t.symbol === "AAA").length, 0);
+  if (!TB.runAll([{ symbol: "AAA", bars: B }, { symbol: "BTCUSDT", bars: up }], { ...Z, btcSma: 50 }).tp100.trades.some((t) => t.symbol === "AAA")) throw new Error("BTC rising: AAA should trade");
+  eq(TB.btcGate([{ symbol: "AAA", bars: B }], 50), null); // no BTC data: filter can't apply
+});
 t("minHistory: no entries before the coin has that many days of history", () => {
   eq(TB.simulate(B, "trail", { ...Z, minHistory: 150 }).trades.length, 0); eq(TB.simulate(B, "trail", { ...Z, minHistory: 60 }).trades.length, 1);
 });
