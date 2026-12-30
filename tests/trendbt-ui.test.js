@@ -48,6 +48,8 @@ const DATA = { AAAUSDT: series(1), BBBUSDT: series(2), CCCUSDT: series(3), BTCUS
     if (!/Liquidated at 10x/.test(await page.textContent(".cmp"))) failures.push(`${vp.name}: leverage change didn't update`);
     await page.selectOption("#leverage", "1");
     const acct = await page.textContent("#acct");
+    if ((await page.$$eval("#acctCmp tbody tr", (r) => r.length)) !== 3) failures.push(`${vp.name}: summary table should have 3 exits`);
+    if (!/All three exits, your settings/.test(acct) || !/20 open|5 open/.test(acct)) failures.push(`${vp.name}: summary heading/settings line missing`);
     for (const w of ["End balance", "Biggest drawdown", "Risk per trade, same rules", "Trades taken"]) if (!acct.includes(w)) failures.push(`${vp.name}: account missing "${w}"`);
     const a1 = await page.textContent("#acct .stat .val"); const c2 = kl;
     await page.fill("#riskPct", "3"); await page.press("#riskPct", "Tab");

@@ -170,7 +170,14 @@
     const r = state.results[state.mode], o = acctOpts(), a = TB.account(r.trades, o), g = TB.riskGrid(r.trades, o);
     const P = (x, d = 1) => (Number.isFinite(x) ? `${(x * 100).toFixed(d)}%` : "—");
     const tile = (lbl, val, sub, cls = "") => `<div class="stat"><div class="lbl">${lbl}</div><div class="val ${cls}">${val}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
-    el.innerHTML = `<div class="toolbar tabs"><span class="group-title" style="margin:0 8px 0 0">Your account</span>${TB.MODES.map((m) => `<button class="chip" data-amode="${m.key}" aria-pressed="${state.mode === m.key}">${esc(m.short)}</button>`).join("")}</div>
+    const all = TB.MODES.map((m) => ({ m, a: TB.account(state.results[m.key].trades, o), g: TB.riskGrid(state.results[m.key].trades, o) }));
+    const setup = `${+opts.topN ? `Top ${opts.topN} ${opts.rankBy === "today" ? "today" : "at the time"}` : "All coins"} · ${opts.maxOpen} open · ${opts.riskPct}% risk · ${opts.leverage}x · market filter ${+opts.btcSma ? `BTC > ${opts.btcSma}-day SMA` : "off"}${+opts.period ? ` · last ${opts.period} months` : ""}`;
+    const summary = `<div class="group-title" style="margin-top:0">All three exits, your settings</div>
+      <p class="small muted" style="margin:0 0 6px">${esc(setup)}</p>
+      <table class="cmp" id="acctCmp"><thead><tr><th>Exit</th><th class="num">A year</th><th class="num">Return</th><th class="num">Biggest drawdown</th><th class="num">Worst streak</th><th class="num">Trades</th><th class="num">Win rate</th><th class="num">Best risk within ${opts.ddLimit}%</th></tr></thead><tbody>
+      ${all.map(({ m, a, g }) => `<tr><td style="color:${COLORS[m.key]}">${esc(m.short)}</td><td class="num ${a.cagr >= 0 ? "pos" : "neg"}">${Number.isFinite(a.cagr) ? pct(a.cagr, 0) : "—"}</td><td class="num">${pct(a.ret, 0)}</td><td class="num ${a.maxDD > o.ddLimit ? "neg" : ""}">${P(a.maxDD)}</td><td class="num">${a.worstStreak}</td><td class="num">${a.taken}</td><td class="num">${P(a.winRate, 0)}</td><td class="num">${g.best ? `${g.best.riskPct}% → ${Number.isFinite(g.best.cagr) ? pct(g.best.cagr, 0) : "—"} a year, ${P(g.best.maxDD)} DD` : "none"}</td></tr>`).join("")}
+      </tbody></table>`;
+    el.innerHTML = `${summary}<div class="toolbar tabs" style="margin-top:14px"><span class="group-title" style="margin:0 8px 0 0">Details</span>${TB.MODES.map((m) => `<button class="chip" data-amode="${m.key}" aria-pressed="${state.mode === m.key}">${esc(m.short)}</button>`).join("")}</div>
       <div class="stats">
         ${tile("End balance", usd(a.end), `from ${usd(a.start)}`, a.end >= a.start ? "pos" : "neg")}
         ${tile("Return", pct(a.ret, 0), Number.isFinite(a.cagr) ? `${pct(a.cagr, 0)} a year over ${a.years.toFixed(1)} yrs` : "", a.ret >= 0 ? "pos" : "neg")}
