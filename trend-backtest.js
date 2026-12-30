@@ -15,11 +15,11 @@
 
   // ---------- settings ----------
   const DEF = { coins: "100", period: "0", minHistory: 365, takerPct: TB.DEFAULTS.takerPct, makerPct: TB.DEFAULTS.makerPct, stake: 100,
-    leverage: "1", mmrPct: 0.5, start: 10000, riskPct: 1, stopPct: 20, maxOpen: 5, topN: "50", maxExposure: 100, ddLimit: 25 };
+    leverage: "1", mmrPct: 0.5, start: 10000, riskPct: 1, stopPct: 20, maxOpen: 5, topN: "50", rankBy: "then", maxExposure: 100, ddLimit: 25 };
   let opts = { ...DEF };
   try { opts = { ...DEF, ...JSON.parse(localStorage.getItem(STORE) || "{}") }; } catch { /* blocked */ }
-  const NUM = ["minHistory", "takerPct", "makerPct", "mmrPct", "stake", "start", "riskPct", "stopPct", "maxOpen", "maxExposure", "ddLimit"], SEL = ["coins", "period", "topN", "leverage"];
-  const ACCT = ["start", "riskPct", "stopPct", "maxOpen", "topN", "maxExposure", "ddLimit"];
+  const NUM = ["minHistory", "takerPct", "makerPct", "mmrPct", "stake", "start", "riskPct", "stopPct", "maxOpen", "maxExposure", "ddLimit"], SEL = ["coins", "period", "topN", "rankBy", "leverage"];
+  const ACCT = ["start", "riskPct", "stopPct", "maxOpen", "topN", "rankBy", "maxExposure", "ddLimit"];
   const state = { coins: null, results: null, mode: "half", sort: "ret", running: false, ctrl: null, coinsKey: "" };
   function save() { try { localStorage.setItem(STORE, JSON.stringify(opts)); } catch { /* full */ } }
   for (const k of [...NUM, ...SEL]) {
@@ -70,7 +70,7 @@
     }
     now = now || Date.now();
     const seen = new Set();
-    return rows.map((r) => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4] }))
+    return rows.map((r) => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[6] || 0 }))
       .filter((b) => b.t + DAY <= now && !seen.has(b.t) && seen.add(b.t)).sort((a, b) => a.t - b.t);
   }
 
@@ -163,7 +163,7 @@
     document.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { state.mode = b.dataset.mode; render(); }));
     renderAccount();
   }
-  function acctOpts() { return { start: opts.start, riskPct: opts.riskPct, stopPct: opts.stopPct, maxOpen: opts.maxOpen, topN: +opts.topN || Infinity, maxExposure: opts.maxExposure / 100, ddLimit: opts.ddLimit / 100 }; }
+  function acctOpts() { return { start: opts.start, riskPct: opts.riskPct, stopPct: opts.stopPct, maxOpen: opts.maxOpen, topN: +opts.topN || Infinity, rankBy: opts.rankBy, maxExposure: opts.maxExposure / 100, ddLimit: opts.ddLimit / 100 }; }
   function renderAccount() {
     const el = $("acct"); if (!el || !state.results) return;
     const r = state.results[state.mode], o = acctOpts(), a = TB.account(r.trades, o), g = TB.riskGrid(r.trades, o);
@@ -175,7 +175,7 @@
         ${tile("Return", pct(a.ret, 0), Number.isFinite(a.cagr) ? `${pct(a.cagr, 0)} a year over ${a.years.toFixed(1)} yrs` : "", a.ret >= 0 ? "pos" : "neg")}
         ${tile("Biggest drawdown", P(a.maxDD), `your limit ${opts.ddLimit}%`, a.maxDD > o.ddLimit ? "neg" : "")}
         ${tile("Worst losing streak", a.worstStreak, "trades in a row")}
-        ${tile("Trades taken", a.taken, `${a.skipped} skipped (max ${opts.maxOpen} open)`)}
+        ${tile("Trades taken", a.taken, `${a.skipped} skipped (max ${opts.maxOpen} open) · ${+opts.topN ? `top ${opts.topN} ${opts.rankBy === "today" ? "today" : "at the time"}` : "all coins"}`)}
         ${tile("Win rate", P(a.winRate, 0), `${a.stillOpen} still open at the end`)}
       </div>
       ${acctCurve(a)}

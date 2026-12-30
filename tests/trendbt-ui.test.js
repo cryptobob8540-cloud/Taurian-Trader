@@ -5,7 +5,7 @@ const DAY = 864e5, NOW = Date.UTC(2026, 11, 30, 12);
 function series(seed) { // ~3 years of daily candles with a few trends, newest first like Bybit
   const out = []; let p = 1; const n = 1100;
   for (let i = 0; i < n; i++) { const ph = Math.floor((i + seed * 37) / 90) % 4; p *= ph === 1 ? 1.02 : ph === 3 ? 0.985 : 1 + Math.sin(i) * 0.004;
-    const t = NOW - (n - i) * DAY - (NOW % DAY); out.push([String(t), String(p * 0.995), String(p * 1.02), String(p * 0.98), String(p), "1", "1"]); }
+    const t = NOW - (n - i) * DAY - (NOW % DAY); out.push([String(t), String(p * 0.995), String(p * 1.02), String(p * 0.98), String(p), "1", String(1e6 * seed)]); }
   return out.reverse();
 }
 const DATA = { AAAUSDT: series(1), BBBUSDT: series(2), CCCUSDT: series(3) };
@@ -48,6 +48,9 @@ const DATA = { AAAUSDT: series(1), BBBUSDT: series(2), CCCUSDT: series(3) };
     await page.fill("#riskPct", "3"); await page.press("#riskPct", "Tab");
     if ((await page.textContent("#acct .stat .val")) === a1) failures.push(`${vp.name}: risk change didn't update the account`);
     if (kl !== c2) failures.push(`${vp.name}: account change downloaded again`);
+    await page.selectOption("#topN", "30"); await page.selectOption("#rankBy", "today");
+    if (!/top 30 today/.test(await page.textContent("#acct"))) failures.push(`${vp.name}: rankBy didn't apply`);
+    await page.selectOption("#rankBy", "then");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
     if (wide) failures.push(`${vp.name}: page scrolls sideways`);
     await page.locator("#acct").screenshot({ path: path.join(__dirname, `shot-trendbt-${vp.name}.png`) });

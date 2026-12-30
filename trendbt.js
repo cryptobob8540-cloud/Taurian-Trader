@@ -97,15 +97,30 @@
   function withoutTop(trades, k) { const s = [...trades].sort((a, b) => b.ret - a.ret); return s.slice(k); }
 
   // Run all modes over many coins. coins: [{symbol, bars}] (closed daily candles). fromT: only trades entered on/after.
+  // v0.13.4 (owner, 31 Dec): rank coins by what they traded AT THE TIME, not by today's turnover (today's big coins are
+  // partly today's winners). rankAt(t) = this coin's place among all coins by average daily turnover over the 30 days
+  // before t (0 = biggest). Needs bars with .v (daily turnover in USDT); returns null without it.
+  function turnoverRanker(coins, days = 30) {
+    const DAY = 864e5, idx = coins.map(({ bars }) => {
+      if (!bars.length || bars[0].v == null) return null;
+      const t0 = bars[0].t, pre = [0]; for (const b of bars) pre.push(pre[pre.length - 1] + (b.v || 0));
+      return { t0, n: bars.length, pre };
+    });
+    if (idx.every((x) => !x)) return null;
+    const avg = (k, t) => { const x = idx[k]; if (!x) return -1; const end = Math.min(x.n, Math.floor((t - x.t0) / DAY)); if (end < days) return -1; return (x.pre[end] - x.pre[end - days]) / days; };
+    const cache = new Map();
+    return (k, t) => { const key = t; let a = cache.get(key); if (!a) { a = coins.map((_, j) => avg(j, t)); cache.set(key, a); } const me = a[k]; if (me < 0) return Infinity; let r = 0; for (const v of a) if (v > me) r++; return r; };
+  }
+
   function runAll(coins, o = {}) {
-    const fromT = o.fromT || 0, out = {};
+    const fromT = o.fromT || 0, out = {}, rankAt = turnoverRanker(coins);
     for (const m of MODES) {
       const all = [], open = [];
-      for (const { symbol, bars, rank } of coins) {
-        const r = simulate(bars, m.key, o);
-        for (const t of r.trades) if (t.entryT >= fromT) all.push({ symbol, rank, ...t });
-        if (r.open && r.open.entryT >= fromT) open.push({ symbol, rank, ...r.open });
-      }
+      coins.forEach(({ symbol, bars, rank }, k) => {
+        const r = simulate(bars, m.key, o), then = (t) => (rankAt ? rankAt(k, t.entryT) : rank);
+        for (const t of r.trades) if (t.entryT >= fromT) all.push({ symbol, rank, rankThen: then(t), ...t });
+        if (r.open && r.open.entryT >= fromT) open.push({ symbol, rank, rankThen: then(r.open), ...r.open });
+      });
       out[m.key] = { mode: m, trades: all, open, stats: stats(all, o.stake), top1: stats(withoutTop(all, 1), o.stake), top3: stats(withoutTop(all, 3), o.stake) };
     }
     return out;
@@ -121,9 +136,10 @@
   function account(trades, o = {}) {
     const start = o.start || 10000, risk = (o.riskPct ?? 1) / 100, stop = (o.stopPct ?? 20) / 100;
     const maxOpen = o.maxOpen || 5, maxExp = o.maxExposure ?? 1, top = o.topN || Infinity;
+    const R = (t) => (o.rankBy === "today" || t.rankThen == null ? t.rank ?? 0 : t.rankThen); // v0.13.4: rank at the time by default
     const ev = [];
-    for (const t of trades) if ((t.rank ?? 0) < top) { ev.push({ t: t.exitT, k: 0, tr: t }); ev.push({ t: t.entryT, k: 1, tr: t }); }
-    ev.sort((a, b) => a.t - b.t || a.k - b.k || (a.tr.rank ?? 0) - (b.tr.rank ?? 0));
+    for (const t of trades) if (R(t) < top) { ev.push({ t: t.exitT, k: 0, tr: t }); ev.push({ t: t.entryT, k: 1, tr: t }); }
+    ev.sort((a, b) => a.t - b.t || a.k - b.k || R(a.tr) - R(b.tr));
     let bal = start, peak = start, dd = 0, streak = 0, worst = 0, taken = 0, skipped = 0, wins = 0, maxConc = 0;
     const open = new Map(), curve = [{ t: ev.length ? ev[0].t : 0, bal }];
     for (const e of ev) {
@@ -153,6 +169,6 @@
     return { rows, best };
   }
 
-  const API = { MODES, DEFAULTS, simulate, stats, withoutTop, runAll, account, riskGrid };
+  const API = { MODES, DEFAULTS, simulate, stats, withoutTop, runAll, account, riskGrid, turnoverRanker };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.TaurianTrendBT = API;
 })(typeof window !== "undefined" ? window : globalThis);

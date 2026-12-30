@@ -79,6 +79,16 @@ t("the +100% take profit can fill on the entry day (no fake +200% gap fill the n
   const t1 = TB.simulate(bars(P), "tp100", Z).trades[0];
   eq(t1.days, 0); near(t1.ret, 1, 1e-9); eq(t1.why, "Take profit (+100%)");
 });
+t("turnover rank at the time: a coin that was small then counts as small, even if it's big today", () => {
+  const D = 864e5, mk = (vf) => Array.from({ length: 100 }, (_, i) => ({ t: i * D, o: 1, h: 1, l: 1, c: 1, v: vf(i), closed: true }));
+  const coins = [{ symbol: "OLD", rank: 1, bars: mk((i) => (i < 60 ? 1000 : 10)) }, { symbol: "NEW", rank: 0, bars: mk((i) => (i < 60 ? 10 : 1000)) }];
+  const R = TB.turnoverRanker(coins);
+  eq(R(1, 50 * D), 1); eq(R(0, 50 * D), 0);   // day 50: OLD was the bigger coin
+  eq(R(1, 99 * D), 0);                        // day 99: NEW is bigger
+  eq(R(0, 10 * D), Infinity);                 // not 30 days of history yet: not ranked
+  const tr = [{ symbol: "NEW", rank: 0, rankThen: 1, entryT: 50 * D, exitT: 55 * D, ret: 1 }];
+  eq(TB.account(tr, { topN: 1 }).taken, 0); eq(TB.account(tr, { topN: 1, rankBy: "today" }).taken, 1);
+});
 t("minHistory: no entries before the coin has that many days of history", () => {
   eq(TB.simulate(B, "trail", { ...Z, minHistory: 150 }).trades.length, 0); eq(TB.simulate(B, "trail", { ...Z, minHistory: 60 }).trades.length, 1);
 });
