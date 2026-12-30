@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taurian Trader · Trend Following backtest</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b19'/%3E%3Cpath d='M5 8c2 4 5 6 8 6h6c3 0 6-2 8-6-1 5-3 8-6 9l-1 6c-1 2-2 3-4 3s-3-1-4-3l-1-6c-3-1-5-4-6-9z' fill='%238b5cf6'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg:#0b0b19; --panel:#18182e; --panel2:#1f1f3a; --line:#2b2b4d; --text:#ecebfa; --muted:#9d99c2;
+    --purple:#8b5cf6; --purple-soft:#2a1f52; --cyan:#22d3ee; --green:#34e8ac; --red:#ff4785; --gold:#ffd166;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background: radial-gradient(1200px 600px at 10% -10%, #1a1240 0%, transparent 60%), var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; min-height:100vh; }
+  header { position:sticky; top:0; z-index:5; background:rgba(11,11,25,.92); backdrop-filter: blur(6px); border-bottom:1px solid var(--line); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  h1 { font-size:18px; margin:0 8px 0 0; display:flex; align-items:center; gap:8px; letter-spacing:.04em; font-weight:800; }
+  h1 .accent { color:var(--purple); text-shadow: 0 0 12px rgba(139,92,246,.6); }
+  h1 svg { filter: drop-shadow(0 0 6px rgba(139,92,246,.8)); }
+  .tag { font-size:12px; font-weight:700; color:var(--cyan); border:1px solid rgba(34,211,238,.5); border-radius:999px; padding:2px 10px; letter-spacing:.06em; }
+  button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--purple); }
+  button.primary { background:linear-gradient(135deg, #9b6dff, var(--purple)); color:#fff; border-color:var(--purple); font-weight:700; box-shadow: 0 0 14px rgba(139,92,246,.45); }
+  button:disabled { opacity:.5; cursor:default; }
+  .chip { padding:4px 10px; border-radius:999px; font-size:12px; }
+  .chip[aria-pressed="true"] { background:rgba(34,211,238,.12); border-color:var(--cyan); color:var(--cyan); }
+  #progress { color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap:12px; padding:12px; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  #out .panel, .cols > div { overflow-x:auto; min-width:0; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; }
+  .group-title { margin:12px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:700; }
+  .group-title:first-child { margin-top:0; }
+  .field { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:5px 0; font-size:13px; }
+  .field label { color:var(--text); }
+  .field .hint { display:block; color:var(--muted); font-size:11px; }
+  input[type=number], select { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:5px 6px; width:92px; }
+  select { width:auto; max-width:200px; }
+  input:focus, select:focus { outline:none; border-color:var(--purple); box-shadow:0 0 0 2px rgba(139,92,246,.25); }
+  input[type=checkbox] { accent-color: var(--purple); width:16px; height:16px; }
+  .tfs { display:flex; flex-wrap:wrap; gap:6px; }
+  .stats { display:grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .stat { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .stat .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  .stat .val { font-size:20px; font-weight:800; line-height:1.25; }
+  .stat .sub { font-size:11px; color:var(--muted); }
+  .pos { color:var(--green); } .neg { color:var(--red); } .cyan { color:var(--cyan); } .gold { color:var(--gold); }
+  .long { color:var(--green); } .short { color:var(--red); }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; text-transform:uppercase; font-size:11px; letter-spacing:.04em; position:sticky; top:0; background:var(--panel); }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  tr.pick { cursor:pointer; } tr.pick:hover td { background:rgba(139,92,246,.08); }
+  tr.sel td { background:var(--purple-soft); }
+  tr.skipped td { color:var(--muted); }
+  tr.best td:first-child { color:var(--gold); font-weight:700; }
+  .scroll { max-height:520px; overflow:auto; }
+  .note { font-size:12px; color:var(--muted); }
+  .cols { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:12px; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
+  .mark-take { color:var(--green); } .mark-skip { color:var(--red); }
+  textarea { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; font:inherit; padding:6px; }
+  a { color:var(--cyan); }
+  svg text { font-family: system-ui, sans-serif; }
+  .bar { height:6px; border-radius:4px; background:var(--purple); }
+  ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-thumb { background:#2e2a55; border-radius:8px; } ::-webkit-scrollbar-track { background:transparent; }
+</style>
+<style>
+  .cmp td, .cmp th { white-space:nowrap; } .cmp td:first-child { color:var(--muted); }
+  .cmp tr.sep td { border-top:2px solid var(--line); }
+  .legend span { display:inline-flex; align-items:center; gap:6px; margin-right:14px; font-size:12px; }
+  .legend i { width:14px; height:3px; border-radius:2px; display:inline-block; }
+  .tabs button[aria-pressed="true"] { border-color:var(--cyan); color:var(--cyan); background:rgba(34,211,238,.1); }
+</style>
+</head>
+<body>
+<header>
+  <h1>
+    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
+    <span>TAURIAN <span class="accent">TRADER</span></span>
+    <span class="tag">TREND BACKTEST</span>
+    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.13.0</span>
+  </h1>
+  <button id="runBtn" class="primary">Run backtest</button>
+  <button id="stopBtn" hidden>Stop</button>
+  <a href="index.html" class="small">← Back to the scanner</a>
+  <a href="backtest.html" class="small">Cradle backtest →</a>
+  <span id="progress"></span>
+</header>
+<main>
+  <section>
+    <div class="panel" id="settings">
+      <div class="group-title">Market</div>
+      <div class="field"><label for="coins">Coins<span class="hint">Biggest by 24h turnover today</span></label><select id="coins"><option value="50">Top 50</option><option value="100">Top 100</option><option value="250">Top 250</option><option value="0">All Bybit USDT perps</option></select></div>
+      <div class="field"><label for="period">Trades entered<span class="hint">The replay always uses each coin's full history</span></label><select id="period"><option value="0">Any time (full history)</option><option value="12">In the last 12 months</option><option value="24">In the last 24 months</option><option value="36">In the last 36 months</option></select></div>
+      <div class="field"><label for="minHistory">Skip a coin's first … days<span class="hint">Like the scanner's 365-day filter (0 = off)</span></label><input type="number" id="minHistory" step="30" min="0"></div>
+      <div class="group-title">Costs</div>
+      <div class="field"><label for="takerPct">Taker fee %<span class="hint">Entries and 20-day-low exits (market, next open)</span></label><input type="number" id="takerPct" step="0.005" min="0"></div>
+      <div class="field"><label for="makerPct">Maker fee %<span class="hint">+100% take profit (limit order)</span></label><input type="number" id="makerPct" step="0.005" min="0"></div>
+      <div class="field"><label for="stake">Stake per trade $<span class="hint">Same size every trade, so coins are comparable</span></label><input type="number" id="stake" step="10" min="1"></div>
+      <p class="note">Entry rules are the scanner's: a close above the 40-day closing high and above the 50 SMA, at least 9 days after the last exit, filled at the next day's open. Long only, daily candles. Settings here re-run instantly on the candles already downloaded.</p>
+    </div>
+  </section>
+  <section id="out">
+    <div class="panel" id="intro">
+      <p style="margin-top:0"><b>Three exits, same entries.</b> <b>+100% TP</b> sells everything at +100% (the original strategy). <b>20-day low</b> never takes profit and rides until a close below the 20-day closing low. <b>Half + ride</b> sells half at +100% and lets the other half ride to the 20-day low.</p>
+      <p class="note">Each exit is also shown with its biggest 1 and 3 winners removed. If an exit only wins because of one or two monster pumps (like MAGMA), that line shows it. Downloading the full daily history of every coin takes a few minutes; keep this tab open while it runs.</p>
+    </div>
+    <div id="results"></div>
+  </section>
+</main>
+<script src="trend.js"></script>
+<script src="trendbt.js"></script>
+<script src="trend-backtest.js"></script>
+</body>
+</html>
