@@ -39,9 +39,15 @@ const DATA = { AAAUSDT: series(1), BBBUSDT: series(2), CCCUSDT: series(3) };
     await page.fill("#takerPct", "0.5"); await page.press("#takerPct", "Tab");
     if ((await page.textContent(".cmp")) === before) failures.push(`${vp.name}: fee change didn't update`);
     if (kl !== calls) failures.push(`${vp.name}: settings change downloaded again`);
+    const acct = await page.textContent("#acct");
+    for (const w of ["End balance", "Biggest drawdown", "Risk per trade, same rules", "Trades taken"]) if (!acct.includes(w)) failures.push(`${vp.name}: account missing "${w}"`);
+    const a1 = await page.textContent("#acct .stat .val"); const c2 = kl;
+    await page.fill("#riskPct", "3"); await page.press("#riskPct", "Tab");
+    if ((await page.textContent("#acct .stat .val")) === a1) failures.push(`${vp.name}: risk change didn't update the account`);
+    if (kl !== c2) failures.push(`${vp.name}: account change downloaded again`);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
     if (wide) failures.push(`${vp.name}: page scrolls sideways`);
-    await page.screenshot({ path: path.join(__dirname, `shot-trendbt-${vp.name}.png`), fullPage: false });
+    await page.locator("#acct").screenshot({ path: path.join(__dirname, `shot-trendbt-${vp.name}.png`) });
     if (errs.length) failures.push(`${vp.name}: page errors: ${errs.join(" | ")}`);
     await page.close();
   }

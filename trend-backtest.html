@@ -79,7 +79,7 @@
     <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
     <span>TAURIAN <span class="accent">TRADER</span></span>
     <span class="tag">TREND BACKTEST</span>
-    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.13.0</span>
+    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.13.1</span>
   </h1>
   <button id="runBtn" class="primary">Run backtest</button>
   <button id="stopBtn" hidden>Stop</button>
@@ -98,6 +98,14 @@
       <div class="field"><label for="takerPct">Taker fee %<span class="hint">Entries and 20-day-low exits (market, next open)</span></label><input type="number" id="takerPct" step="0.005" min="0"></div>
       <div class="field"><label for="makerPct">Maker fee %<span class="hint">+100% take profit (limit order)</span></label><input type="number" id="makerPct" step="0.005" min="0"></div>
       <div class="field"><label for="stake">Stake per trade $<span class="hint">Same size every trade, so coins are comparable</span></label><input type="number" id="stake" step="10" min="1"></div>
+      <div class="group-title">Your account</div>
+      <div class="field"><label for="start">Starting balance $</label><input type="number" id="start" step="1000" min="100"></div>
+      <div class="field"><label for="riskPct">Risk per trade %</label><input type="number" id="riskPct" step="0.25" min="0.05"></div>
+      <div class="field"><label for="stopPct">Sizing stop %<span class="hint">A drop this big on a trade loses your risk %. 20 = the strategy's reference line</span></label><input type="number" id="stopPct" step="1" min="1"></div>
+      <div class="field"><label for="maxOpen">Max trades open at once<span class="hint">Extra signals are skipped; biggest coins first</span></label><input type="number" id="maxOpen" step="1" min="1" max="100"></div>
+      <div class="field"><label for="topN">Only trade the top … coins<span class="hint">By 24h turnover today</span></label><select id="topN"><option value="30">Top 30</option><option value="50">Top 50</option><option value="100">Top 100</option><option value="150">Top 150</option><option value="0">All downloaded</option></select></div>
+      <div class="field"><label for="maxExposure">Max total exposure %<span class="hint">All open positions together (100 = no leverage)</span></label><input type="number" id="maxExposure" step="25" min="10"></div>
+      <div class="field"><label for="ddLimit">Biggest drawdown you'd sit through %<span class="hint">Used to suggest a risk %</span></label><input type="number" id="ddLimit" step="5" min="1" max="90"></div>
       <p class="note">Entry rules are the scanner's: a close above the 40-day closing high and above the 50 SMA, at least 9 days after the last exit, filled at the next day's open. Long only, daily candles. Settings here re-run instantly on the candles already downloaded.</p>
     </div>
   </section>

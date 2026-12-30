@@ -14,10 +14,12 @@
   const px = (x) => { const a = Math.abs(x); return a >= 100 ? x.toFixed(2) : a >= 1 ? x.toFixed(4) : x.toPrecision(5); };
 
   // ---------- settings ----------
-  const DEF = { coins: "100", period: "0", minHistory: 365, takerPct: TB.DEFAULTS.takerPct, makerPct: TB.DEFAULTS.makerPct, stake: 100 };
+  const DEF = { coins: "100", period: "0", minHistory: 365, takerPct: TB.DEFAULTS.takerPct, makerPct: TB.DEFAULTS.makerPct, stake: 100,
+    start: 10000, riskPct: 1, stopPct: 20, maxOpen: 5, topN: "50", maxExposure: 100, ddLimit: 25 };
   let opts = { ...DEF };
   try { opts = { ...DEF, ...JSON.parse(localStorage.getItem(STORE) || "{}") }; } catch { /* blocked */ }
-  const NUM = ["minHistory", "takerPct", "makerPct", "stake"], SEL = ["coins", "period"];
+  const NUM = ["minHistory", "takerPct", "makerPct", "stake", "start", "riskPct", "stopPct", "maxOpen", "maxExposure", "ddLimit"], SEL = ["coins", "period", "topN"];
+  const ACCT = ["start", "riskPct", "stopPct", "maxOpen", "topN", "maxExposure", "ddLimit"];
   const state = { coins: null, results: null, mode: "half", sort: "ret", running: false, ctrl: null, coinsKey: "" };
   function save() { try { localStorage.setItem(STORE, JSON.stringify(opts)); } catch { /* full */ } }
   for (const k of [...NUM, ...SEL]) {
@@ -25,6 +27,7 @@
     $(k).addEventListener("change", () => {
       opts[k] = NUM.includes(k) ? Math.max(0, +$(k).value || 0) : $(k).value; save();
       if (k === "coins") { if (state.coins && !state.running) $("progress").textContent = "Coins changed: press Run backtest to download."; return; }
+      if (state.coins && ACCT.includes(k)) { renderAccount(); return; }
       if (state.coins) { compute(); $("progress").textContent = `Re-ran on the ${state.coins.length} coins already downloaded.`; }
     });
   }
@@ -84,8 +87,8 @@
       let next = 0;
       async function worker() {
         while (next < list.length && !signal.aborted) {
-          const m = list[next++];
-          try { const bars = await daily(m.symbol, signal); if (bars.length > 60) coins.push({ symbol: m.symbol, bars }); }
+          const rank = next, m = list[next++];
+          try { const bars = await daily(m.symbol, signal); if (bars.length > 60) coins.push({ symbol: m.symbol, bars, rank }); }
           catch (e) { if (signal.aborted) return; failed++; }
           done++; $("progress").textContent = `Downloading daily candles: ${done} / ${list.length} coins${failed ? ` (${failed} failed)` : ""}…`;
         }
@@ -142,6 +145,7 @@
         <div class="legend">${TB.MODES.map((m) => `<span><i style="background:${COLORS[m.key]}"></i>${esc(m.name)}</span>`).join("")}</div>
         ${curves(R)}` : `<p class="note">No trades with these settings.</p>`}
       </div>
+      <div class="panel" id="acct"></div>
       <div class="panel">
         <div class="toolbar tabs">${TB.MODES.map((m) => `<button class="chip" data-mode="${m.key}" aria-pressed="${state.mode === m.key}">${esc(m.short)}</button>`).join("")}
           <span class="small muted">Sort:</span><select id="sortBy"><option value="ret">Biggest return</option><option value="worst">Biggest loss</option><option value="date">Newest</option></select></div>
@@ -151,6 +155,41 @@
     $("sortBy").value = state.sort;
     $("sortBy").addEventListener("change", () => { state.sort = $("sortBy").value; $("tradeRows").innerHTML = tradeRows(); });
     document.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { state.mode = b.dataset.mode; render(); }));
+    renderAccount();
+  }
+  function acctOpts() { return { start: opts.start, riskPct: opts.riskPct, stopPct: opts.stopPct, maxOpen: opts.maxOpen, topN: +opts.topN || Infinity, maxExposure: opts.maxExposure / 100, ddLimit: opts.ddLimit / 100 }; }
+  function renderAccount() {
+    const el = $("acct"); if (!el || !state.results) return;
+    const r = state.results[state.mode], o = acctOpts(), a = TB.account(r.trades, o), g = TB.riskGrid(r.trades, o);
+    const P = (x, d = 1) => (Number.isFinite(x) ? `${(x * 100).toFixed(d)}%` : "—");
+    const tile = (lbl, val, sub, cls = "") => `<div class="stat"><div class="lbl">${lbl}</div><div class="val ${cls}">${val}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
+    el.innerHTML = `<div class="toolbar tabs"><span class="group-title" style="margin:0 8px 0 0">Your account</span>${TB.MODES.map((m) => `<button class="chip" data-amode="${m.key}" aria-pressed="${state.mode === m.key}">${esc(m.short)}</button>`).join("")}</div>
+      <div class="stats">
+        ${tile("End balance", usd(a.end), `from ${usd(a.start)}`, a.end >= a.start ? "pos" : "neg")}
+        ${tile("Return", pct(a.ret, 0), Number.isFinite(a.cagr) ? `${pct(a.cagr, 0)} a year over ${a.years.toFixed(1)} yrs` : "", a.ret >= 0 ? "pos" : "neg")}
+        ${tile("Biggest drawdown", P(a.maxDD), `your limit ${opts.ddLimit}%`, a.maxDD > o.ddLimit ? "neg" : "")}
+        ${tile("Worst losing streak", a.worstStreak, "trades in a row")}
+        ${tile("Trades taken", a.taken, `${a.skipped} skipped (max ${opts.maxOpen} open)`)}
+        ${tile("Win rate", P(a.winRate, 0), `${a.stillOpen} still open at the end`)}
+      </div>
+      ${acctCurve(a)}
+      <div class="group-title">Risk per trade, same rules</div>
+      <table class="cmp"><thead><tr><th>Risk %</th><th class="num">End balance</th><th class="num">Return</th><th class="num">A year</th><th class="num">Biggest drawdown</th><th class="num">Worst streak</th></tr></thead><tbody>
+        ${g.rows.map((x) => `<tr${g.best === x ? ' class="best"' : ""}><td>${x.riskPct}%${g.best === x ? " ← best within your limit" : ""}</td><td class="num ${x.end >= x.start ? "pos" : "neg"}">${usd(x.end)}</td><td class="num">${pct(x.ret, 0)}</td><td class="num">${Number.isFinite(x.cagr) ? pct(x.cagr, 0) : "—"}</td><td class="num ${x.maxDD > o.ddLimit ? "neg" : ""}">${P(x.maxDD)}</td><td class="num">${x.worstStreak}</td></tr>`).join("")}
+      </tbody></table>
+      <p class="note">${g.best ? `At <b>${g.best.riskPct}%</b> risk the biggest drawdown was ${P(g.best.maxDD)}, inside your ${opts.ddLimit}% limit.` : `Every risk level here went past your ${opts.ddLimit}% drawdown limit.`} Each trade is sized so a ${opts.stopPct}% drop loses the risk %; the strategy has no stop in the market, so a trade can lose more than that. Drawdown counts closed trades only (open trades aren't marked daily), so real swings would be a bit bigger. Past results, not a promise.</p>`;
+    el.querySelectorAll("[data-amode]").forEach((b) => b.addEventListener("click", () => { state.mode = b.dataset.amode; render(); }));
+  }
+  function acctCurve(a) {
+    if (a.curve.length < 2) return "";
+    const W = 900, H = 180, pad = 64, c = a.curve, t0 = c[0].t, t1 = c[c.length - 1].t;
+    const ys = c.map((p) => p.bal), lo = Math.min(a.start, ...ys), hi = Math.max(a.start, ...ys), span = hi - lo || 1;
+    const X = (t) => pad + (t - t0) / (t1 - t0 || 1) * (W - pad - 8), Y = (y) => 10 + (hi - y) / span * (H - 30);
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;margin-top:10px" role="img" aria-label="Account balance over time">
+      <line x1="${pad}" x2="${W - 8}" y1="${Y(a.start)}" y2="${Y(a.start)}" stroke="#2b2b4d" stroke-dasharray="4 4"/>
+      <text x="4" y="${Y(hi) + 4}" fill="#9d99c2" font-size="11">${usd(hi)}</text><text x="4" y="${Y(lo) + 4}" fill="#9d99c2" font-size="11">${usd(lo)}</text>
+      <polyline points="${c.map((p) => `${X(p.t).toFixed(1)},${Y(p.bal).toFixed(1)}`).join(" ")}" fill="none" stroke="${COLORS[state.mode]}" stroke-width="2"/>
+      <text x="${pad}" y="${H - 4}" fill="#9d99c2" font-size="11">${day(t0)}</text><text x="${W - 8}" y="${H - 4}" fill="#9d99c2" font-size="11" text-anchor="end">${day(t1)}</text></svg>`;
   }
   function tradeRows() {
     const r = state.results[state.mode];

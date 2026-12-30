@@ -45,6 +45,23 @@ t("runAll: three modes, trades filtered by entry date, open trade reported separ
   eq(r.tp100.open.length, 1); if (!(r.tp100.open[0].entryT > r.trail.open[0].entryT)) throw new Error("tp100 open trade should be a re-entry");
   eq(TB.runAll([{ symbol: "AAA", bars: B }], { ...Z, fromT: 1e15 }).trail.trades.length, 0);
 });
+t("account: max open trades, biggest coin first, sizing from risk and stop, exits before entries", () => {
+  const D = 864e5, tr = (sym, rank, e, x, ret) => ({ symbol: sym, rank, entryT: e * D, exitT: x * D, ret });
+  const trades = [tr("A", 2, 1, 5, 1), tr("B", 0, 1, 3, -0.2), tr("C", 1, 1, 4, 0.5), tr("D", 3, 3, 6, 0.1)];
+  const a = TB.account(trades, { start: 1000, riskPct: 1, stopPct: 20, maxOpen: 2 });
+  // day 1: B (rank 0) and C (rank 1) taken, A skipped; day 3: B exits first, then D enters
+  eq(a.taken, 3); eq(a.skipped, 1);
+  // sizes: B, C = 1000*0.05 = 50 each; B loses 10 -> 990; D size 990*0.05 = 49.5; C +25 -> 1015; D +4.95
+  near(a.end, 1000 - 10 + 25 + 4.95, 1e-9); near(a.maxDD, 10 / 1000, 1e-12); eq(a.worstStreak, 1); eq(a.maxConc, 2);
+  eq(TB.account(trades, { start: 1000, maxOpen: 5, topN: 2 }).taken, 2); // only ranks 0 and 1
+});
+t("riskGrid picks the highest return within the drawdown limit", () => {
+  const D = 864e5, tr = [];
+  for (let k = 0; k < 40; k++) tr.push({ symbol: "S" + k, rank: 0, entryT: k * 2 * D, exitT: (k * 2 + 1) * D, ret: k % 3 === 0 ? 1 : -0.2 });
+  const g = TB.riskGrid(tr, { start: 1000, maxOpen: 1, ddLimit: 0.1 });
+  eq(g.rows.length, 7); if (!g.best || g.best.maxDD > 0.1) throw new Error("best breaks the limit");
+  if (g.rows.some((r) => r.maxDD <= 0.1 && r.end > g.best.end)) throw new Error("not the best");
+});
 t("minHistory: no entries before the coin has that many days of history", () => {
   eq(TB.simulate(B, "trail", { ...Z, minHistory: 150 }).trades.length, 0); eq(TB.simulate(B, "trail", { ...Z, minHistory: 60 }).trades.length, 1);
 });

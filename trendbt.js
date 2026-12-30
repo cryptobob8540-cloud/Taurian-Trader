@@ -86,16 +86,58 @@
     const fromT = o.fromT || 0, out = {};
     for (const m of MODES) {
       const all = [], open = [];
-      for (const { symbol, bars } of coins) {
+      for (const { symbol, bars, rank } of coins) {
         const r = simulate(bars, m.key, o);
-        for (const t of r.trades) if (t.entryT >= fromT) all.push({ symbol, ...t });
-        if (r.open && r.open.entryT >= fromT) open.push({ symbol, ...r.open });
+        for (const t of r.trades) if (t.entryT >= fromT) all.push({ symbol, rank, ...t });
+        if (r.open && r.open.entryT >= fromT) open.push({ symbol, rank, ...r.open });
       }
       out[m.key] = { mode: m, trades: all, open, stats: stats(all, o.stake), top1: stats(withoutTop(all, 1), o.stake), top3: stats(withoutTop(all, 3), o.stake) };
     }
     return out;
   }
 
-  const API = { MODES, DEFAULTS, simulate, stats, withoutTop, runAll };
+  // v0.13.1 (owner, 31 Dec): replay the trades as ONE account, like real trading.
+  // trades: [{symbol, rank, entryT, exitT, ret}] (rank 0 = biggest coin). Rules:
+  //   - at most o.maxOpen trades at once; when more signals arrive the same day, the biggest coins go first
+  //   - size = balance × riskPct / stopPct (a stopPct drop on the position loses riskPct of the balance), taken from the
+  //     balance when the trade opens; capped so all open positions together stay within maxExposure × balance
+  //   - exits on a day are settled before that day's entries (both fill at the open)
+  // Drawdown is on the balance after each closed trade (open trades aren't marked to market).
+  function account(trades, o = {}) {
+    const start = o.start || 10000, risk = (o.riskPct ?? 1) / 100, stop = (o.stopPct ?? 20) / 100;
+    const maxOpen = o.maxOpen || 5, maxExp = o.maxExposure ?? 1, top = o.topN || Infinity;
+    const ev = [];
+    for (const t of trades) if ((t.rank ?? 0) < top) { ev.push({ t: t.exitT, k: 0, tr: t }); ev.push({ t: t.entryT, k: 1, tr: t }); }
+    ev.sort((a, b) => a.t - b.t || a.k - b.k || (a.tr.rank ?? 0) - (b.tr.rank ?? 0));
+    let bal = start, peak = start, dd = 0, streak = 0, worst = 0, taken = 0, skipped = 0, wins = 0, maxConc = 0;
+    const open = new Map(), curve = [{ t: ev.length ? ev[0].t : 0, bal }];
+    for (const e of ev) {
+      if (e.k === 0) {
+        const p = open.get(e.tr); if (!p) continue; open.delete(e.tr);
+        bal += p.size * e.tr.ret; curve.push({ t: e.t, bal });
+        peak = Math.max(peak, bal); dd = Math.max(dd, (peak - bal) / peak);
+        if (e.tr.ret > 0) { wins++; streak = 0; } else { streak++; worst = Math.max(worst, streak); }
+      } else {
+        if (open.size >= maxOpen || bal <= 0) { skipped++; continue; }
+        const used = [...open.values()].reduce((a, p) => a + p.size, 0);
+        const size = Math.min(bal * risk / stop, Math.max(0, bal * maxExp - used));
+        if (size <= 0) { skipped++; continue; }
+        open.set(e.tr, { size }); taken++; maxConc = Math.max(maxConc, open.size);
+      }
+    }
+    const t0 = curve[0].t, t1 = curve[curve.length - 1].t, yrs = (t1 - t0) / (365.25 * 864e5);
+    const closed = taken - open.size;
+    return { start, end: bal, ret: bal / start - 1, cagr: yrs > 0.25 && bal > 0 ? Math.pow(bal / start, 1 / yrs) - 1 : NaN, maxDD: dd, worstStreak: worst,
+      taken, closed, skipped, stillOpen: open.size, winRate: closed ? wins / closed : NaN, maxConc, curve, years: yrs };
+  }
+  // The same account at several risk levels; best = highest return whose drawdown stays within ddLimit.
+  function riskGrid(trades, o = {}, levels = [0.25, 0.5, 0.75, 1, 1.5, 2, 3]) {
+    const rows = levels.map((r) => ({ riskPct: r, ...account(trades, { ...o, riskPct: r }) }));
+    const ok = rows.filter((r) => r.maxDD <= (o.ddLimit ?? 0.25));
+    const best = ok.length ? ok.reduce((b, r) => (r.end > b.end ? r : b)) : null;
+    return { rows, best };
+  }
+
+  const API = { MODES, DEFAULTS, simulate, stats, withoutTop, runAll, account, riskGrid };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.TaurianTrendBT = API;
 })(typeof window !== "undefined" ? window : globalThis);
