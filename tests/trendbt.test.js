@@ -73,6 +73,12 @@ t("deepest dip is recorded; leverage liquidates a trade whose low hits the liqui
   const x5 = TB.simulate(BB, "tp100", { ...Z, leverage: 5 }).trades[0]; eq(x5.liquidated, true); near(x5.ret, -0.2, 1e-9); // liq ≈ −19.5%
   const s = TB.stats([one, x5]); eq(s.liquidated, 1); near(s.dip20, 1);
 });
+t("the +100% take profit can fill on the entry day (no fake +200% gap fill the next morning)", () => {
+  const tr0 = TB.simulate(B, "tp100", Z).trades[0], ei = Math.round(tr0.entryT / DAY);
+  const P = path.map((x) => ({ ...x })); P[ei] = { ...P[ei], o: tr0.entry, h: tr0.entry * 3.5, c: tr0.entry * 3 }; // doubles and more on the entry day
+  const t1 = TB.simulate(bars(P), "tp100", Z).trades[0];
+  eq(t1.days, 0); near(t1.ret, 1, 1e-9); eq(t1.why, "Take profit (+100%)");
+});
 t("minHistory: no entries before the coin has that many days of history", () => {
   eq(TB.simulate(B, "trail", { ...Z, minHistory: 150 }).trades.length, 0); eq(TB.simulate(B, "trail", { ...Z, minHistory: 60 }).trades.length, 1);
 });

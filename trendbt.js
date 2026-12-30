@@ -41,7 +41,9 @@
         // Checked before the take profit on the same day (we can't see which came first, so assume the worse).
         if (lev > 1 && b.l <= pos.liq) { liquidate(i); }
       }
-      if (pos && i > pos.entryIdx && !pos.tpHit && mode !== "trail") {
+      // v0.13.3: the +100% limit order sits from the fill, so it can fill on the entry day too (TNSR 20 Nov 2025 opened
+      // the next day at +217%: it had already passed +100% intraday on the entry day, so the fill is +100%, not +217%).
+      if (pos && i >= pos.entryIdx && !pos.tpHit && mode !== "trail") {
         const px = b.o >= pos.tp ? b.o : b.h >= pos.tp ? pos.tp : null;
         if (px != null) {
           if (mode === "tp100") close(i, px, "Take profit (+100%)", b.o >= pos.tp ? tk : mk);
