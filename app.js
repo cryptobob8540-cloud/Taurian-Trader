@@ -372,7 +372,7 @@
   function rowHtml(sym, list) {
         const a = list[0], mixed = list.some((x) => x.direction !== a.direction);
         const dirTag = (x) => (mixed ? ` <span class="${x.direction === "Long" ? "long" : "short"}">${x.direction}</span>` : "");
-        return `<button class="row panel ${state.selected?.symbol === sym ? "active" : ""}" data-sym="${esc(sym)}">
+        return `<div class="rowwrap"><button class="row panel ${state.selected?.symbol === sym ? "active" : ""}" data-sym="${esc(sym)}">
           <div class="top"><span class="sym">${esc(sym.replace(/USDT$|USDC$|PERP$/, ""))}${MARKET_LABEL[a.market] ? ` <span class="badge">${MARKET_LABEL[a.market]}</span>` : ""} <span class="${a.direction === "Long" ? "long" : "short"}">${a.direction}</span>${mixed ? ' <span class="small muted">(mixed)</span>' : ""}</span>
           <span class="small muted" data-close="${a.nextClose}">${countdown(a.nextClose)}</span></div>
           <div class="small">${list.map((x) => `${stageBadge(x.stage)}<span class="muted">${x.entry}/${x.backup}/${x.context}</span>${dirTag(x)}`).join(" ")}</div>
@@ -381,7 +381,51 @@
           ${list.some((x) => pickedOver(x, state.saved.scan?.alerts || []).length) ? `<div class="small cleaner">✓ ${list.filter((x) => pickedOver(x, state.saved.scan?.alerts || []).length).map((x) => `Cleanest timeframe: ${x.entry} (picked over ${pickedOver(x, state.saved.scan.alerts).join(", ")})`).join(" · ")}</div>` : ""}
           ${list.some((x) => x.against) ? `<div class="small err">⚠ ${list.filter((x) => x.against).map((x) => `${x.entry} ${x.direction.toLowerCase()} is against the ${x.against} trend`).join(" · ")}</div>` : ""}
           <div class="small muted">${Object.entries(a.bonuses).filter(([, v]) => v.met).map(([k]) => `<span class="bonus-on">+ ${BONUS_NAMES[k]}</span>`).join(" · ") || "No bonuses"}${a.stale ? " · from earlier scan" : ""}</div>
-        </button>`;
+        </button>${window.TaurianFeedback ? list.map((x) => tapHtml(x, list.length > 1)).join("") : ""}</div>`;
+  }
+
+  // v0.14.0 (owner, 1 Jan 2027: "the one tap is perfect"): 👍 / 👎 under every alert. Saves straight into the feedback
+  // store with the candles; feedback only, never changes the scanner's rules.
+  const FB = window.TaurianFeedback, votes = new Map(); // alert key → its saved assessment's type and screenshot count
+  function tapHtml(a, showTf) {
+    const k = FB.alertKey(a), v = votes.get(k), name = `${a.symbol} ${a.entry} ${a.direction}`;
+    return `<div class="tap" data-key="${esc(k)}">${showTf ? `<span class="small muted">${a.entry}</span>` : ""}
+      <button class="chip tap-up" data-vote="valid" aria-pressed="${v?.type === "valid"}" aria-label="${esc(name)}: I'd trade this" title="I'd trade this">👍</button>
+      <button class="chip tap-down" data-vote="incorrect" aria-pressed="${v?.type === "incorrect"}" aria-label="${esc(name)}: I wouldn't trade this" title="I wouldn't trade this">👎</button>
+      <label class="chip tap-shot" title="Add a screenshot (optional)"${v ? "" : " hidden"}>📎${v?.shots ? ` ${v.shots}` : ""}<input type="file" accept="image/*" multiple hidden></label>
+      <span class="small muted tap-msg" role="status">${v ? (v.type === "borderline" ? "Borderline" : "Saved ✓") : ""}</span></div>`;
+  }
+  const setVote = (key, rec) => { if (rec) votes.set(key, { type: rec.manual.type, shots: (rec.manual.images || []).length }); else votes.delete(key); };
+  function paintTap(key, text, err) {
+    for (const el of $("list").querySelectorAll(".tap")) {
+      if (el.dataset.key !== key) continue;
+      const v = votes.get(key);
+      el.querySelectorAll("[data-vote]").forEach((b) => b.setAttribute("aria-pressed", String(v?.type === b.dataset.vote)));
+      const shot = el.querySelector(".tap-shot"); shot.hidden = !v; shot.firstChild.textContent = `📎${v?.shots ? ` ${v.shots}` : ""}`;
+      const m = el.querySelector(".tap-msg"); m.textContent = text ?? (v ? (v.type === "borderline" ? "Borderline" : "Saved ✓") : ""); m.classList.toggle("err", !!err);
+    }
+  }
+  if (FB) document.addEventListener("taurian-feedback", (e) => { setVote(e.detail.key, e.detail.rec); paintTap(e.detail.key); });
+  function wireTaps(alerts) {
+    if (!FB) return;
+    const byKey = new Map(alerts.map((a) => [FB.alertKey(a), a]));
+    $("list").querySelectorAll(".tap").forEach((el) => {
+      const key = el.dataset.key, a = byKey.get(key); if (!a) return;
+      const run = async (job) => { paintTap(key, "Saving…"); try { await job(); paintTap(key); } catch (e) { paintTap(key, `Couldn't save: ${e.message}`, true); } };
+      el.querySelectorAll("[data-vote]").forEach((b) => b.addEventListener("click", () => run(() => FB.quickVote(a, feedbackCtx(a, false), b.dataset.vote))));
+      el.querySelector("input").addEventListener("change", (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) run(() => FB.quickShots(a, f)); });
+      if (!votes.has(key)) FB.byKey(key).then((rec) => { if (rec) { setVote(key, rec); paintTap(key); } }).catch(() => {});
+    });
+  }
+  function feedbackCtx(a, checked) {
+    if (a.market && !state.cat.has(a.symbol)) state.cat.set(a.symbol, a.market === "spot" ? "spot" : "linear");
+    const p = G.PRESETS.find((x) => x.entry === a.entry);
+    return {
+      getRaw: () => state.rawCache.get(a.symbol), scanAt: checked ? a.dataNow : state.saved.scan?.at,
+      refetch: (end) => fetchNative(a.symbol, G.nativeNeeds([p.entry, p.backup, p.context]), undefined, `&end=${Math.floor(end)}`),
+      version: APP_VERSION, tick: a.tick, qualityScore: a.persist ? +G.qualityScore(a).toFixed(2) : null, checkedByHand: !!checked,
+      settings: { CFG: G.CFG, LIQ: G.LIQ, enabledTimeframes: state.saved.enabled, preset: p },
+    };
   }
 
   function render() {
@@ -419,6 +463,7 @@
     }
     $("list").innerHTML = html;
     $("list").querySelectorAll(".row").forEach((el) => el.addEventListener("click", () => select(el.dataset.sym)));
+    wireTaps(s.alerts);
     const hd = $("list").querySelector("details.hidden-tf"); if (hd) hd.addEventListener("toggle", () => { state.hiddenOpen = hd.open; });
     if (state.selected) renderDetail();
   }
@@ -471,13 +516,7 @@
     $("exportBtn").addEventListener("click", () => exportCandles(a));
     // v0.8 (owner, 15 Dec): Manual Assessment — feedback module only, never changes the scanner's rules
     if (a.alert && window.TaurianFeedback) {
-      const p = G.PRESETS.find((x) => x.entry === a.entry);
-      window.TaurianFeedback.mountPanel($("fbPanel"), a, {
-        getRaw: () => state.rawCache.get(a.symbol), scanAt: sel.checked ? a.dataNow : state.saved.scan?.at,
-        refetch: (end) => fetchNative(a.symbol, G.nativeNeeds([p.entry, p.backup, p.context]), undefined, `&end=${Math.floor(end)}`),
-        version: APP_VERSION, tick: a.tick, qualityScore: a.persist ? +G.qualityScore(a).toFixed(2) : null, checkedByHand: !!sel.checked,
-        settings: { CFG: G.CFG, LIQ: G.LIQ, enabledTimeframes: state.saved.enabled, preset: p },
-      });
+      window.TaurianFeedback.mountPanel($("fbPanel"), a, feedbackCtx(a, sel.checked));
     }
     $("detail").scrollTop = 0;
   }

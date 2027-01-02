@@ -202,6 +202,49 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
+  // Candles as the scanner saw them: this scan's own download, or a re-download that ends at the scan time.
+  async function captureRecord(a, ctx, manual, say) {
+    let raw = ctx.getRaw && ctx.getRaw(), refetched = false;
+    if (!raw || (a.dataNow && raw.now !== a.dataNow)) {
+      if (say) say("Downloading the candles as they were at the scan…");
+      const end = a.dataNow || ctx.scanAt || (a.live && a.live.t);
+      raw = await ctx.refetch(end); raw.now = Math.min(raw.now || end, end); refetched = true;
+    }
+    return buildRecord(a, { ...ctx, raw, refetched, manual });
+  }
+  // Tells the list and the open panel that an assessment changed, so neither works from an old copy. rec = null: removed.
+  function announce(key, rec, from) { document.dispatchEvent(new CustomEvent("taurian-feedback", { detail: { key, rec, from } })); }
+
+  // One-tap feedback (v0.14.0; owner, 1 Jan 2027: "the one tap is perfect"). vote: "valid" (👍) or "incorrect" (👎).
+  // Saves the same record as a full assessment, with the candles; no codes or notes needed. Tapping the same thumb again
+  // takes it back, but only if it was a bare tap: anything with a note, code or screenshot is kept.
+  const bareTap = (r) => !!r.manual.quick && !r.manual.codes.length && !r.manual.notes && !(r.manual.images || []).length;
+  const busy = new Map(); // one save at a time per alert, so a double tap can't create two records
+  function oneAtATime(key, job) { const p = (busy.get(key) || Promise.resolve()).catch(() => {}).then(job); busy.set(key, p); const done = () => { if (busy.get(key) === p) busy.delete(key); }; p.then(done, done); return p; }
+  function quickVote(a, ctx, vote) {
+    const key = alertKey(a);
+    return oneAtATime(key, async () => {
+      let rec = await byKey(key);
+      if (rec && rec.manual.type === vote) { if (!bareTap(rec)) return rec; await remove(rec.id); announce(key, null); return null; }
+      if (rec) {
+        rec.manual = { ...rec.manual, type: vote, codes: vote === "valid" ? [] : rec.manual.codes }; rec.general.editedAt = Date.now();
+        (rec.history ||= []).push({ at: Date.now(), manual: { ...rec.manual, images: (rec.manual.images || []).length } });
+      } else {
+        rec = await captureRecord(a, ctx, { type: vote }); rec.manual.quick = true;
+      }
+      await put(rec); announce(key, rec); return rec;
+    });
+  }
+  // Adds screenshots to an alert that already has a thumb.
+  function quickShots(a, files) {
+    const key = alertKey(a);
+    return oneAtATime(key, async () => {
+      const rec = await byKey(key); if (!rec) throw new Error("tap 👍 or 👎 first");
+      for (const f of files) rec.manual.images = [...(rec.manual.images || []), await shrink(f)];
+      rec.general.editedAt = Date.now(); await put(rec); announce(key, rec); return rec;
+    });
+  }
+
   // ---------- Manual Assessment panel (scanner page, Cradle alerts only) ----------
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   // ctx: { getRaw(), refetch(end) → raw, scanAt, version, settings, tick, qualityScore, checkedByHand }
@@ -250,6 +293,18 @@
       for (const f of imgs) { try { st.images.push(await shrink(f)); } catch { msg(`Couldn't read ${f.name || "that image"}`, true); } }
       draw(); msg(`${st.images.length} screenshot${st.images.length === 1 ? "" : "s"} attached — press Save to keep ${st.images.length === 1 ? "it" : "them"}`);
     }
+    // A thumb tapped in the list while this panel is open: take over the saved record, keep what is typed here.
+    const onChange = (e) => {
+      if (!el.isConnected || el.dataset.key !== key) { document.removeEventListener("taurian-feedback", onChange); return; }
+      if (e.detail.key !== key || e.detail.from === el) return;
+      const before = existing, rec = e.detail.rec; existing = rec;
+      st.type = rec ? rec.manual.type : null; if (st.type === "valid") st.codes.clear();
+      st.notes = el.querySelector(".fb-notes")?.value ?? st.notes;
+      const old = new Set((before?.manual.images || []).map((i) => i.dataUrl)), have = new Set(st.images.map((i) => i.dataUrl));
+      for (const im of rec?.manual.images || []) if (!old.has(im.dataUrl) && !have.has(im.dataUrl)) st.images.push(im);
+      draw();
+    };
+    document.addEventListener("taurian-feedback", onChange);
     el.addEventListener("paste", (e) => {
       const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile());
       if (files.some((f) => f && /^image\//.test(f.type))) { e.preventDefault(); addImages(files); }
@@ -266,15 +321,10 @@
           (existing.history ||= []).push({ at: Date.now(), manual: { ...manual, images: manual.images.length } });
           await put(existing);
         } else {
-          let raw = ctx.getRaw && ctx.getRaw(), refetched = false;
-          if (!raw || (a.dataNow && raw.now !== a.dataNow)) {
-            msg("Downloading the candles as they were at the scan…");
-            const end = a.dataNow || ctx.scanAt || (a.live && a.live.t);
-            raw = await ctx.refetch(end); raw.now = Math.min(raw.now || end, end); refetched = true;
-          }
-          existing = buildRecord(a, { ...ctx, raw, refetched, manual });
+          existing = await captureRecord(a, ctx, manual, msg);
           await put(existing);
         }
+        announce(key, existing, el);
         const info = await storageInfo();
         msg(`Saved ✓ ${new Date().toLocaleTimeString()}${info && info.share > 0.8 ? ` — warning: browser storage ${Math.round(info.share * 100)}% full, export a backup` : ""}`);
         btn.textContent = "Update assessment"; btn.disabled = false;
@@ -284,6 +334,6 @@
   }
 
   const API = { TYPES, CODES, CODE_NAME, CODE_CAT, alertKey, snapshot, measures, indicativeOrder, buildRecord, toCSV, toJSON, CSV_COLS,
-    put, get, all, remove, byKey, importJSON, storageInfo, download, mountPanel };
+    put, get, all, remove, byKey, importJSON, storageInfo, download, mountPanel, quickVote, quickShots, bareTap };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.TaurianFeedback = API;
 })(typeof self !== "undefined" ? self : this);
