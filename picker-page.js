@@ -92,7 +92,7 @@
   function card(r) {
     return `<button class="row" data-sym="${esc(r.symbol)}" aria-pressed="${S.sel === r.symbol}"><span class="top"><b>${esc(name(r.symbol))} <span class="${r.direction === "Long" ? "long" : "short"}">${r.direction}</span></b><span class="tf">${r.tf}</span></span>
       <span class="why">${esc(reason(r))}</span>
-      <span class="st">${r.status === "Ready" ? (r.entryCandle ? "Entry candle has formed" : "In or next to the zone") : esc(r.wait.join("; "))}</span></button>`;
+      <span class="st">${r.status === "Ready" ? (r.entryCandle ? "Entry candle has formed" : "Touching the cradle zone") : esc(r.wait.join("; "))}</span></button>`;
   }
   function render() {
     const L = S.list; if (!L) return;

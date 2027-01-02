@@ -17,11 +17,13 @@
     minMove: 5,           // the move since the turn must be at least this many typical candles
     minAge: 5,            // EMAs in order for at least this many closed candles
     minPull: 1.5,         // a dip counts as a pullback from this size (typical candles)
-    staleAfter: 20,       // no new high/low for this many candles = not trending any more
-    readyWithin: 1,       // "Ready" = in the zone or within this many typical candles of it
+    staleAfter: 8,       // no new high/low for more than this many candles = gone sideways (owner, 2 Jan: KITE Daily, 16 candles).
+                          // His graded Valids: 8 at most, and 5 at most on his 2 Jan watchlist
+    sameClean: 3, readyEdge: 5, throughCost: 10, // choosing between one coin's timeframes (points)
     tinyNew: 0.5,         // after the zone was touched, a new high/low this small is not a new setup
     turnLook: 30,         // the turn is searched up to this many candles before the EMAs crossed
   };
+  const SIDEWAYS = "No new push for a while: going sideways";
   const clamp = (x) => Math.max(0, Math.min(1, x));
   const ramp = (x, lo, hi) => clamp((x - lo) / (hi - lo));
   const presetFor = (tf) => G.PRESETS.find((p) => p.entry === tf);
@@ -66,15 +68,15 @@
     const level = old.length >= 20 && C[top].h > Math.max(...old.map((b) => b.h));
     const push = (C[top].h - e10[top]) / typ; // how far the last push got away from the zone
     const parts = {
-      strong: 20 * ramp(move, 4, 14),
-      smooth: 20 * ramp(smooth, 0.15, 0.55),
-      holds: 30 * ramp(holds, 0.6, 0.95),
-      steps: 10 * (broke ? 0.2 : steps >= 2 ? 1 : 0.7), // a first pullback in a new trend is fine (his checklist: a bonus)
+      strong: 15 * ramp(move, 4, 12),
+      smooth: 15 * ramp(smooth, 0.15, 0.4), // one straight drop isn't better than a staircase
+      holds: 25 * ramp(holds, 0.6, 0.95),
+      steps: 20 * (steps >= 3 ? 1 : steps === 2 ? 0.7 : 0.5) * (broke ? 0.7 : 1), // the staircase: push, pullback, push
       push: 10 * ramp(push, 0.5, 2.5),
-      tidy: 10 * (0.5 * (1 - ramp(wicks, 0.4, 0.65)) + 0.5 * (1 - ramp(worst, 1.5, 4))),
+      tidy: 15 * (0.5 * (1 - ramp(wicks, 0.4, 0.65)) + 0.5 * (1 - ramp(worst, 1.5, 4))),
     };
     const score = Object.values(parts).reduce((a, b) => a + b, 0);
-    const why = move < CFG.minMove ? "The move is too small" : since > CFG.staleAfter ? "No new push for a while: going sideways" : null;
+    const why = move < CFG.minMove ? "The move is too small" : since > CFG.staleAfter ? SIDEWAYS : null;
     return { score, parts, why, age, move, since, smooth, holds, steps, wicks, worst, push, level, typ, turnT: C[turn].t, topT: liveTop ? live.t : C[top].t };
   }
 
@@ -97,7 +99,10 @@
     const pass = {
       macd: !diverged(swE), backupMacd: !diverged(tb),
       backupOrder: order(B) === true,
-      contextOk: !X || order(X) !== false || !!tx?.pass,
+      // structure on the higher timeframes, not just their averages (owner, 2 Jan: SLP 30m, the 4H made a higher high
+      // and then a lower low, which invalidates it). On his 2 Jan watchlist 14 of 14 pass the first, 13 of 14 the second.
+      backupStructure: !!get(tb, "Structure")?.pass,
+      context: !tx || !!tx.pass,
     };
     return { stage: st.stage, gone, away, near: st.near, far: st.far, pass };
   }
@@ -125,24 +130,32 @@
     out.entryCandle = e.l <= a10[ei] && e.c > e.o && e.h - e.l <= te.typ && (e === L[k] || L[k].h <= e.h);
     out.nextClose = raw[raw.length - 1].t + G.TF[tf].ms;
     if (s.gone) return { ...out, skip: s.gone === "Left the zone" ? "Already set up and left the zone" : s.gone === "Sideways" ? "Drifting sideways around the zone" : "Went through the zone" };
+    if (!s.pass.context) return { ...out, skip: `${p.context} structure doesn't agree` };
+    if (!s.pass.backupStructure) return { ...out, skip: `${p.backup} structure doesn't agree` };
     if (!s.pass.macd) return { ...out, skip: "MACD diverges" };
     const wait = [];
-    if (s.away > CFG.readyWithin || s.stage === "Extended") wait.push("waiting for the pullback");
+    if (s.stage !== "In the zone" && s.stage !== "Through the zone") wait.push("waiting for the pullback");
     if (!s.pass.backupMacd) wait.push(`${p.backup} MACD diverges`);
     if (!s.pass.backupOrder) wait.push(`${p.backup} averages not in order yet`);
-    if (!s.pass.contextOk) wait.push(`${p.context} is going the other way`);
     if (s.stage === "Through the zone") wait.push("live candle is through the zone");
     out.status = wait.length ? "Watching" : "Ready"; out.wait = wait;
     // the higher timeframes disagreeing makes it a worse trade, not just a later one
-    out.score = Math.max(0, t.score - (s.pass.backupOrder ? 0 : 8) - (s.pass.contextOk ? 0 : 8) - (s.pass.backupMacd ? 0 : 8));
+    out.score = Math.max(0, t.score - (s.pass.backupOrder ? 0 : 8) - (s.pass.backupMacd ? 0 : 8));
     return out;
   }
 
   // ---------- 2. One timeframe per coin ----------
   function readCoin(symbol, data, tfs = CFG.tfs) {
     const all = tfs.map((tf) => { try { return readTf(symbol, tf, data); } catch (e) { return { symbol, tf, skip: "Couldn't read: " + e.message }; } });
+    // the same sideways patch has half as many candles on a timeframe twice the size (KITE: 16 on the Daily, 8 on the 2D)
+    const flat = all.filter((r) => r.skip === SIDEWAYS);
+    for (const r of all) if (r.status && flat.some((f) => f.direction === r.direction && G.TF[f.tf].ms * 2 === G.TF[r.tf].ms)) { delete r.status; r.skip = SIDEWAYS; }
     const ok = all.filter((r) => r.status);
-    const best = ok.reduce((b, r) => (!b || r.score > b.score ? r : b), null); // ties stay on the smaller timeframe
+    // Within a few points the trends are equally clean: then the timeframe that is ready wins, and after that the
+    // smaller one. If price has gone through the zone on a small timeframe, the setup moves up to a bigger one
+    // (owner, 2 Jan, CFG: "i move up TFs and see if its valid").
+    const val = (r) => r.score + (r.status === "Ready" ? CFG.readyEdge : 0) - (r.setup.stage === "Through the zone" ? CFG.throughCost : 0);
+    const top = Math.max(...ok.map(val)), best = ok.find((r) => val(r) >= top - CFG.sameClean) || null; // ok runs small → big
     return { symbol, all, best };
   }
 

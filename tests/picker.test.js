@@ -15,10 +15,17 @@ ok("chop before the turn doesn't sink it", r.score >= P.CFG.floor, r.score);
 r = P.readTf("X", "1H", data(walk(fresh, [5, 1.05])));
 ok("pulled back to the zone is Ready", r.status === "Ready", JSON.stringify({ s: r.status, w: r.wait, k: r.skip, z: r.setup }));
 // pulled back to the zone, then moved away without a new low
-r = P.readTf("X", "1H", data(walk(fresh, [7, 1.05], [5, -1.0])));
+r = P.readTf("X", "1H", data(walk(fresh, [5, 1.4], [3, -1.5])));
 ok("set up and left the zone is gone", !r.status && /left the zone/i.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip, z: r.setup }));
 r = P.readTf("X", "1H", data(flat(160)));
 ok("sideways chop is never shown", !(r.status && r.score >= P.CFG.floor), JSON.stringify(r));
+// owner, 2 Jan 2027: Ready only when price touches the zone; a broken higher timeframe invalidates it; sideways is out
+r = P.readTf("X", "1H", data(walk(fresh, [2, 1.05])));
+ok("pulling back but not touching the zone yet is Watching", r.status === "Watching" && /pullback/.test(r.wait.join()), JSON.stringify({ s: r.status, k: r.skip, z: r.setup }));
+{ const d = data(walk(fresh, [5, 1.05])), h4 = data(walk(flat(120), [6, 1.5], [5, -1.6], [8, 2.2], [9, -2.6])).native["240"]; d.native["240"] = h4; r = P.readTf("X", "1H", d);
+  ok("4H making a higher high then a lower low invalidates the short", !r.status && /^4H structure/.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip })); }
+r = P.readTf("X", "1H", data(walk(fresh, ...Array.from({ length: 7 }, () => [[1, 0.5], [1, -0.4]]).flat())));
+ok("no new low for a long while is sideways, not a trend", !r.status && /sideways/i.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip }));
 // shorts and longs are judged the same way
 const up = fresh.map((x) => 400 - x), a = P.readTf("X", "1H", data(fresh)), b = P.readTf("X", "1H", data(up));
 ok("a mirrored long scores the same as the short", b.direction === "Long" && Math.abs(a.score - b.score) < 1e-6 && a.status === b.status, `${a.score} ${b.score}`);
