@@ -39,6 +39,11 @@ ok("no new low for a long while is sideways, not a trend", !r.status && /sideway
   ok("matching colours beat mixed colours", a.trend.match > b.trend.match + 0.05 && a.score > b.score, `${a.trend.match} ${b.trend?.match}`); }
 r = P.readTf("X", "1H", data(walk(fresh, ...Array.from({ length: 3 }, () => [[1, 0.35], [1, -0.25]]).flat())));
 ok("running alongside the averages is not a pullback", !r.status && /alongside/.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip }));
+// only the MACD's lows count in a downtrend, and a low still being made isn't divergence yet
+{ const weak = walk(flat(120), [10, -3], [8, 1.2], [14, -0.9]), still = walk(flat(120), [7, -1], [4, 0.9], [9, -1.5]);
+  const mac = (cl) => P.macdDiverges(G.mirror(G.barsFor("1H", data(cl).native, NOW)), G.trendCheck(G.mirror(G.barsFor("1H", data(cl).native, NOW)), { minPull: 3 }).sw);
+  ok("a lower low on a clearly weaker MACD low is divergence once the line turns", mac(walk(weak, [5, 0.8])) === true);
+  ok("a MACD still falling to a new low is not divergence", mac(still) === false); }
 // shorts and longs are judged the same way
 const up = fresh.map((x) => 400 - x), a = P.readTf("X", "1H", data(fresh)), b = P.readTf("X", "1H", data(up));
 ok("a mirrored long scores the same as the short", b.direction === "Long" && Math.abs(a.score - b.score) < 1e-6 && a.status === b.status, `${a.score} ${b.score}`);

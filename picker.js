@@ -143,6 +143,20 @@
     return best;
   }
 
+  // MACD in the trend's direction only (owner feedback after 0.4): in a downtrend compare price's lows with the MACD's
+  // lows; the MACD's highs don't count. The MACD bottoms a few candles after price, so each low is the lowest the line
+  // reached from that price low until price's next swing, and the latest one isn't judged while the line is still going.
+  function macdDiverges(L, sw) {
+    const m = G.macdLine(L.map((b) => b.c)), n = L.length - 1, hs = sw.filter((s) => s.type === "H");
+    const lastLow = [...sw].reverse().find((s) => s.type === "L"), pts = hs.map((s) => ({ i: s.i, p: s.p }));
+    if (lastLow) { let b = -1; for (let i = lastLow.i + 1; i <= n; i++) if (b < 0 || L[i].h > L[b].h) b = i; if (b > 0 && (!pts.length || (b > pts[pts.length - 1].i && L[b].h > pts[pts.length - 1].p))) pts.push({ i: b, p: L[b].h }); }
+    const cur = pts[pts.length - 1], prev = cur && [...pts].reverse().find((x) => x.i < cur.i && x.p < cur.p);
+    if (!prev) return false;
+    const top = (i, end) => { let v = -Infinity; for (let k = Math.max(0, i - 2); k <= end; k++) if (m[k] > v) v = m[k]; return v; };
+    const nextLow = sw.find((s) => s.type === "L" && s.i > prev.i), was = top(prev.i, nextLow ? nextLow.i : prev.i), now = top(cur.i, n);
+    return Number.isFinite(was) && now < was && m[n] < now; // the line has turned without getting past its last low/high
+  }
+
   // ---------- 3. Where is the setup, and does it pass the checklist? ----------
   const GONE = new Set(["Left the zone", "Broken", "Dropped", "Sideways"]);
   function readSetup(L, B, X, swE) {
@@ -165,9 +179,8 @@
     }
     const tb = G.trendCheck(B, { backup: true }), tx = X ? G.trendCheck(X, { context: true }) : null;
     const order = (bars) => { const c = bars.filter((b) => b.closed).map((b) => b.c); if (c.length < 20) return null; return G.ema(c, 10)[c.length - 1] > G.ema(c, 20)[c.length - 1]; };
-    const diverged = (r) => /^Divergent/.test(get(r, "MACD")?.detail || "");
     const pass = {
-      macd: !diverged(swE), backupMacd: !diverged(tb),
+      macd: !macdDiverges(L, swE.sw), backupMacd: !macdDiverges(B, tb.sw || []),
       backupOrder: order(B) === true,
       // structure on the higher timeframes, not just their averages (owner, 2 Jan: SLP 30m, the 4H made a higher high
       // and then a lower low, which invalidates it). On his 2 Jan watchlist 14 of 14 pass the first, 13 of 14 the second.
@@ -252,6 +265,6 @@
     return { ready: shown.filter((r) => r.status === "Ready"), watching: shown.filter((r) => r.status === "Watching"), good: ranked.length, ranked };
   }
 
-  const API = { CFG, readTrend, readTf, readCoin, shortlist };
+  const API = { CFG, macdDiverges, readTrend, readTf, readCoin, shortlist };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.TTPicker = API;
 })(typeof self !== "undefined" ? self : this);
