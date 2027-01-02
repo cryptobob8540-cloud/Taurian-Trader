@@ -3,7 +3,8 @@
  *   tp100  — sell everything at +100% (limit), otherwise at the 20-day closing low   (the original strategy)
  *   trail  — no take profit: ride until the 20-day closing low
  *   half   — sell half at +100%, let the other half ride until the 20-day closing low
- * Fills: entries and 20-day-low exits at the next day's open (taker fee), take profits at the limit price (maker fee).
+ * Fills: entries at the next day's open (taker fee); 20-day-low exits the moment price touches the line (stop order,
+ * taker fee; v0.14.0, owner 2 Jan 2027); take profits at the limit price (maker fee). cfg.touchExits = false: old close-based exit.
  * Plain script: browser (window.TaurianTrendBT) and Node (module.exports). Pure: no fetching, no DOM.
  */
 (function (root) {
@@ -39,7 +40,10 @@
         pos.peak = Math.max(pos.peak, b.h); pos.trough = Math.min(pos.trough, b.l);
         // v0.13.2 (owner, 31 Dec): a dip can liquidate a leveraged position before it closes below the 20-day low.
         // Checked before the take profit on the same day (we can't see which came first, so assume the worse).
-        if (lev > 1 && b.l <= pos.liq) { liquidate(i); }
+        // v0.14.0: a stop resting above the liquidation price fills first, unless the day opens below it.
+        const stop = cfg.touchExits ? minPrev(c, i, cfg.exitLen) : -Infinity, tpOpen = mode !== "trail" && !pos.tpHit && b.o >= pos.tp;
+        if (lev > 1 && b.l <= pos.liq && (stop <= pos.liq || b.o <= pos.liq)) { liquidate(i); }
+        else if (b.l <= stop && !tpOpen) close(i, Math.min(b.o, stop), "Touched the 20-day low", tk);
       }
       // v0.13.3: the +100% limit order sits from the fill, so it can fill on the entry day too (TNSR 20 Nov 2025 opened
       // the next day at +217%: it had already passed +100% intraday on the entry day, so the fill is +100%, not +217%).

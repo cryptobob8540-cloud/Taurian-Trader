@@ -62,7 +62,14 @@ t("riskGrid picks the highest return within the drawdown limit", () => {
   eq(g.rows.length, 7); if (!g.best || g.best.maxDD > 0.1) throw new Error("best breaks the limit");
   if (g.rows.some((r) => r.maxDD <= 0.1 && r.end > g.best.end)) throw new Error("not the best");
 });
+t("v0.14.0: a resting stop above the liquidation price fills before liquidation; a wick closes the trade at the line", () => {
+  const ei = Math.round(TB.simulate(B, "tp100", Z).trades[0].entryT / DAY), P = path.map((x) => ({ ...x }));
+  P[ei + 2] = { ...P[ei + 2], o: P[ei + 1].c, l: P[ei].c * 0.7 };
+  const line = Math.min(...P.slice(ei + 2 - 19, ei + 2).map((x) => x.c)), x = TB.simulate(bars(P), "tp100", { ...Z, leverage: 5 }).trades[0];
+  eq(x.why, "Touched the 20-day low"); near(x.exit, line); eq(!!x.liquidated, false);
+});
 t("deepest dip is recorded; leverage liquidates a trade whose low hits the liquidation price (owner, 31 Dec)", () => {
+  const Z = { takerPct: 0, makerPct: 0, cfg: { touchExits: false } }; // no stop order, so the dip reaches the liquidation price
   const p2 = path.slice(0, 85).map((x) => ({ ...x }));
   const tr0 = TB.simulate(bars(path), "tp100", Z).trades[0], ei = Math.round(tr0.entryT / DAY);
   // a wick 30% under the entry two days after the fill, then the same rally to the +100% take profit

@@ -23,7 +23,8 @@ const ORIG = [ // [entry fill, entry price, exit fill, exit price]
   ["2023-01-12", 17943.26, "2023-02-10", 21797.83], ["2023-02-21", 24843.89, "2023-03-08", 22198.56], ["2023-03-18", 27395.13, "2023-04-22", 27262.84],
 ];
 const upTo = btc.filter((b) => b.t <= day("2023-05-16"));
-const r = T.replay(upTo);
+const ORIGINAL = { ...T.CFG, touchExits: false }; // the original strategy exits on the close; the app closes on touch since v0.14.0
+const r = T.replay(upTo, ORIGINAL);
 
 t("BTC calibration: all 21 original entries on the same day (price within 0.1%)", () => {
   const got = new Map(r.trades.map((x) => [x.entryT, x.entry]));
@@ -96,6 +97,34 @@ t("In trade after the entry, then an Exit signal on a 20-day closing low", () =>
 t("Cooling off for 9 days after an exit", () => {
   const e = T.evaluate("XUSDT", series([...base, 108, 109, 110, 95, 94, 94]));
   eq(e.status, "Cooling off");
+});
+// v0.14.0 (owner, 2 Jan 2027): close the trade when price HITS the take profit or the stop line, not on a close beyond it.
+const ride = (extra) => { // entry at the open after the 108 close, then candles given as [o, h, l, c]
+  const b = series([...base, 108, 109, 110, 111, 112], { live: false }), n = b.length;
+  extra.forEach(([o, h, l, c], k) => b.push({ t: (n + k) * DAY, o, h, l, c, closed: true }));
+  return b;
+};
+const lineAt = (b) => Math.min(...b.slice(-19).map((x) => x.c));
+t("Stop: a wick through the 20-day low line closes the trade at the line, even if the candle closes back above it", () => {
+  const b = ride([]), line = lineAt(b), x = T.replay(ride([[112, 113, line * 0.97, 112]])).trades[0];
+  ok(x && Math.abs(x.exit - line) < 1e-9 && /touched/.test(x.why), JSON.stringify(x));
+  eq(T.replay(ride([[112, 113, line * 0.97, 112]]), ORIGINAL).trades.length, 0);
+});
+t("Stop: a day that opens below the line fills at the open, not at the line", () => {
+  const line = lineAt(ride([])), x = T.replay(ride([[line * 0.9, line * 0.95, line * 0.85, line * 0.9]])).trades[0];
+  ok(Math.abs(x.exit - line * 0.9) < 1e-9, JSON.stringify(x));
+});
+t("Take profit: a wick to +100% closes the trade at exactly +100%, and a candle hitting both levels counts as the stop", () => {
+  const e = T.replay(ride([])).pos.entry, line = lineAt(ride([]));
+  const x = T.replay(ride([[112, e * 2.1, 111, 115]])).trades[0]; ok(Math.abs(x.ret - 1) < 1e-9, JSON.stringify(x));
+  const y = T.replay(ride([[112, e * 2.1, line * 0.9, 115]])).trades[0]; ok(/touched/.test(y.why), JSON.stringify(y));
+});
+t("Scanner: the live candle hitting either level shows Exit straight away, without waiting for the 11am close", () => {
+  const e = T.replay(ride([])).pos.entry, line = lineAt(ride([]));
+  const live = (c) => { const b = ride([c]); b[b.length - 1].closed = false; return T.evaluate("XUSDT", b); };
+  const s = live([112, 113, line * 0.97, 112]); eq(s.status, "Exit"); ok(s.alert && /20-day low exit today/.test(s.statusDetail), s.statusDetail);
+  const p = live([112, e * 2.1, 111, 115]); eq(p.status, "Exit"); ok(/take profit today/.test(p.statusDetail), p.statusDetail);
+  eq(live([112, 113, 111, 112]).status, "In trade");
 });
 t("Too little history is reported, not guessed", () => {
   const e = T.evaluate("XUSDT", series(base.slice(0, 30)));
