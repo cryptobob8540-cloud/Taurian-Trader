@@ -1,0 +1,30 @@
+/* Taurian Trader — tests for the new Cradle picker. Run: node tests/picker.test.js */
+"use strict";
+const G = require("../engine.js"), P = require("../picker.js");
+let pass = 0, fail = 0; const ok = (n, c, d = "") => { c ? pass++ : fail++; console.log(`  ${c ? "ok  " : "FAIL"} ${n}${c ? "" : " " + d}`); };
+const NOW = Date.UTC(2027, 0, 2, 2, 10), MS = { "30": 18e5, "60": 36e5, "120": 72e5, "240": 144e5, "360": 216e5, "720": 432e5, D: 864e5, W: 6048e5 };
+const data = (cl, wick = 0.2) => { const native = {}; for (const iv in MS) { const s = Math.floor(NOW / MS[iv]) * MS[iv]; let prev = cl[0]; native[iv] = cl.map((c, i) => { const o = prev; prev = c; const t = s - (cl.length - 1 - i) * MS[iv]; return { t, o, h: Math.max(o, c) + wick, l: Math.min(o, c) - wick, c, closed: i < cl.length - 1 }; }); } return { native, now: NOW }; };
+const flat = (n, p = 200) => Array.from({ length: n }, (_, i) => p + Math.sin(i * 1.7) * 0.8);
+const walk = (a, ...legs) => { const o = [...a]; let p = o[o.length - 1]; for (const [n, s] of legs) for (let i = 0; i < n; i++) o.push(p += s); return o; };
+// a new downtrend: chop, two pushes down, still at the low (far from the zone)
+const fresh = walk(flat(120), [7, -1], [4, 0.9], [9, -1.5]);
+let r = P.readTf("X", "1H", data(fresh));
+ok("new short trend at its low is Watching, not hidden", r.status === "Watching" && r.direction === "Short" && /pullback/.test(r.wait.join()), JSON.stringify(r));
+ok("chop before the turn doesn't sink it", r.score >= P.CFG.floor, r.score);
+// the same trend after it pulls back to the zone
+r = P.readTf("X", "1H", data(walk(fresh, [5, 1.05])));
+ok("pulled back to the zone is Ready", r.status === "Ready", JSON.stringify({ s: r.status, w: r.wait, k: r.skip, z: r.setup }));
+// pulled back to the zone, then moved away without a new low
+r = P.readTf("X", "1H", data(walk(fresh, [7, 1.05], [5, -1.0])));
+ok("set up and left the zone is gone", !r.status && /left the zone/i.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip, z: r.setup }));
+r = P.readTf("X", "1H", data(flat(160)));
+ok("sideways chop is never shown", !(r.status && r.score >= P.CFG.floor), JSON.stringify(r));
+// shorts and longs are judged the same way
+const up = fresh.map((x) => 400 - x), a = P.readTf("X", "1H", data(fresh)), b = P.readTf("X", "1H", data(up));
+ok("a mirrored long scores the same as the short", b.direction === "Long" && Math.abs(a.score - b.score) < 1e-6 && a.status === b.status, `${a.score} ${b.score}`);
+// the list: better but further away beats worse but closer
+const mk = (symbol, score, status) => ({ symbol, best: { symbol, tf: "1H", score, status, wait: [] } });
+const L = P.shortlist([mk("NEAR", 70, "Ready"), ...Array.from({ length: P.CFG.maxShown }, (_, i) => mk("FAR" + i, 90 - i, "Watching"))]);
+ok("a weaker Ready coin doesn't push in front of better ones still far away", L.ready.length === 0 && L.watching.length === P.CFG.maxShown);
+ok("nothing good enough means an empty list", (() => { const e = P.shortlist([mk("A", 50, "Ready")]); return !e.ready.length && !e.watching.length; })());
+console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
