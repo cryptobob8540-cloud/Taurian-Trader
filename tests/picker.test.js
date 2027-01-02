@@ -44,6 +44,11 @@ ok("running alongside the averages is not a pullback", !r.status && /alongside/.
   const mac = (cl) => P.macdDiverges(G.mirror(G.barsFor("1H", data(cl).native, NOW)), G.trendCheck(G.mirror(G.barsFor("1H", data(cl).native, NOW)), { minPull: 3 }).sw);
   ok("a lower low on a clearly weaker MACD low is divergence once the line turns", mac(walk(weak, [5, 0.8])) === true);
   ok("a MACD still falling to a new low is not divergence", mac(still) === false); }
+// 0.5: price stuck beside the averages has no room to pull back; a broken Daily costs points but doesn't rule it out
+r = P.readTf("X", "1H", data(walk(flat(120), [7, -1], [4, 0.9], ...Array.from({ length: 9 }, () => [[1, -0.55], [1, 0.1]]).flat())));
+ok("stuck beside the averages is not shown", !r.status && /alongside/.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip, a: r.trend?.age }));
+{ const d = data(fresh), good = P.readTf("X", "30m", d).score; d.native.D = data(walk(flat(120), [6, 1.5], [5, -1.6], [8, 2.2], [9, -2.6])).native.D; const b = P.readTf("X", "30m", d);
+  ok("a broken Daily lowers the score but keeps the setup", b.status === "Watching" && b.dailyBroken && Math.abs(good - b.score - P.CFG.dailyCost) < 1e-6, JSON.stringify({ s: b.status, good, b: b.score, db: b.dailyBroken })); }
 // shorts and longs are judged the same way
 const up = fresh.map((x) => 400 - x), a = P.readTf("X", "1H", data(fresh)), b = P.readTf("X", "1H", data(up));
 ok("a mirrored long scores the same as the short", b.direction === "Long" && Math.abs(a.score - b.score) < 1e-6 && a.status === b.status, `${a.score} ${b.score}`);

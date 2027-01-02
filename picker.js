@@ -20,6 +20,7 @@
     staleAfter: 8,       // no new high/low for more than this many candles = gone sideways (owner, 2 Jan: KITE Daily, 16 candles).
                           // His graded Valids: 8 at most, and 5 at most on his 2 Jan watchlist
     sameClean: 6, cleanPick: 20, readyEdge: 5, throughCost: 10, // choosing between one coin's timeframes (points)
+    dailyCost: 6,         // points off when the Daily has broken the other way (30m to 4H setups)
     carry: 80,            // a coin moved up a timeframe gets that credit only if the bigger timeframe is this good itself
     tinyNew: 0.5,         // after the zone was touched, a new high/low this small is not a new setup
     turnLook: 30,         // the turn is searched up to this many candles before the EMAs crossed
@@ -109,6 +110,9 @@
   // Price runs alongside the averages: they caught up with it, it didn't pull back to them (owner feedback for 0.4).
   function hugging(L, t) {
     const a10 = G.ema(L.map((b) => b.c), 10), n = L.length - 1, top = L.findIndex((b) => b.t === t.topT);
+    // within a typical candle of the 10 EMA on 7 of the last 8 candles: no room for a pullback
+    let near = 0; for (let i = n - 7; i <= n; i++) if ((L[i].l - a10[i]) / t.typ < 1) near++;
+    if (near >= 7) return true;
     if (top < 1 || n - top < 5 || (L[n].l - a10[n]) / t.typ > 1.25) return false;
     const price = L[top].h - Math.min(L[n].c, L[n].o), averages = a10[n] - a10[top];
     return averages > 0 && price / (price + averages) < 0.4;
@@ -233,7 +237,15 @@
     if (s.stage === "Through the zone") wait.push("live candle is through the zone");
     out.status = wait.length ? "Watching" : "Ready"; out.wait = wait;
     // the higher timeframes disagreeing makes it a worse trade, not just a later one
-    out.score = Math.max(0, t.score - (s.pass.backupOrder ? 0 : 8) - (s.pass.backupMacd ? 0 : 8) - (s.unconfirmed ? 15 : 0));
+    // the Daily has broken the other way: it can still work, but a trend the Daily agrees with comes first
+    let dailyBroken = false;
+    if (G.TF[tf].ms <= G.TF["4H"].ms && p.context !== "Daily") {
+      const D = M(G.barsFor("Daily", data.native, data.now));
+      const st = D.filter((b) => b.closed).length >= 25 && G.trendCheck(D, { context: true }).checks.find((c) => c.name === "Structure");
+      dailyBroken = !!st && !st.pass && !/^(No |Not enough)/.test(st.detail);
+    }
+    out.dailyBroken = dailyBroken;
+    out.score = Math.max(0, t.score - (s.pass.backupOrder ? 0 : 8) - (s.pass.backupMacd ? 0 : 8) - (s.unconfirmed ? 15 : 0) - (dailyBroken ? CFG.dailyCost : 0));
     return out;
   }
 

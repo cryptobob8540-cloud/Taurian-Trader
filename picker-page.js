@@ -87,6 +87,7 @@
     bits.push(t.steps <= 1 ? "New trend, first pullback" : `${t.steps} pushes ${r.direction === "Long" ? "up" : "down"}`);
     bits.push(t.match >= 0.82 ? "clean candles" : t.match >= 0.7 ? "fairly clean candles" : "jagged candles");
     if (r.movedFrom) bits.push(`moved up, the ${r.movedFrom} pullback wasn't clean`);
+    if (r.dailyBroken) bits.push("Daily doesn't agree");
     if (t.level) bits.push("cleared older levels");
     return bits.join(", ");
   }
