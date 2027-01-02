@@ -235,7 +235,7 @@
     else if (ctl.signal.aborted) $("progress").textContent = "Stopped — partial results kept, earlier results preserved.";
     render();
   }
-  const TREND_GROUPS = [["Entry", "Enter long at next open", "gold"], ["Entry likely", "Likely entry at today's 11am close (live, unconfirmed)", "gold"], ["Exit", "Exit at next open", ""], ["In trade", "In a trade (system position)", ""], ["Watch", "Watch: within 5% of a breakout", ""]];
+  const TREND_GROUPS = [["Entry", "Enter long at next open", "gold"], ["Entry likely", "Likely entry at today's 11am close (live, unconfirmed)", "gold"], ["Exit", "Trade closed: hit the take profit or the 20-day low", ""], ["In trade", "In a trade (system position)", ""], ["Watch", "Watch: within 5% of a breakout", ""]];
   // Quality filters apply to the list without a rescan.
   function passesFilters(r) { const o = state.saved.trendOpts; return (!o.minHistory || (r.historyDays || 0) >= T.CFG.minHistory) && (r.turnover || 0) >= o.minTurnover; }
   function trendGroups(s) { const g = {}; for (const [k] of TREND_GROUPS) g[k] = []; for (const r of [...s.results].sort(T.sortResults)) if (g[r.status] && passesFilters(r)) g[r.status].push(r); return g; }
@@ -288,7 +288,7 @@
         const line = k === "Entry" ? `Close ${fp(r.close)} · ${r.plan?.tp ? `TP ${fp(r.plan.tp)}` : "no TP"} · 20-day exit ${fp(r.exitLevel)}`
           : k === "Watch" ? `Close ${fp(r.close)} · breakout above ${fp(r.breakoutLevel)}`
           : k === "Entry likely" ? `Live ${fp(r.price)} · needs a close above ${fp(Math.max(r.liveLevel, r.liveSma))}`
-          : r.trade ? `In ${r.trade.days}d · <span class="${r.trade.gain >= 0 ? "long" : "short"}">${pctS(r.trade.gain)}</span> · exit below ${fp(r.exitLevel)}` : "";
+          : r.trade ? `In ${r.trade.days}d · <span class="${r.trade.gain >= 0 ? "long" : "short"}">${pctS(r.trade.gain)}</span> · exit at ${fp(r.exitLevel)}` : "";
         html += `<button class="row panel ${state.selected?.symbol === r.symbol ? "active" : ""}" data-sym="${esc(r.symbol)}">
           <div class="top"><span class="sym">${esc(r.symbol.replace("USDT", ""))} <span class="long">Long</span></span>
           <span class="small muted" data-close="${r.nextClose}">${countdown(r.nextClose)}</span></div>
@@ -307,19 +307,19 @@
     const tradeRows = (a.recentTrades || []).map((x) => `<li>${T.dateStr(x.entryT)} → ${T.dateStr(x.exitT)} · ${fp(x.entry)} → ${fp(x.exit)} · <span class="${x.ret >= 0 ? "pass" : "fail"}">${pctS(x.ret)}</span> <span class="muted">(${esc(x.why)}, ${x.days}d)</span></li>`).join("");
     $("detail").innerHTML = `
       <h2 style="margin:0 0 4px;font-size:18px">${esc(a.symbol)} · <span class="long">Long</span> · Trend following${state.selected.checked ? ' <span class="badge">checked by hand</span>' : ""}</h2>
-      <div class="small muted">Daily chart · 40-day closing-high breakout · 20-day closing-low exit · ${a.tpOn === false ? "no take profit" : "+100% take profit"} · ${a.historyDays || "?"} days of history${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
+      <div class="small muted">Daily chart · 40-day closing-high breakout · exit when price hits the 20-day low · ${a.tpOn === false ? "no take profit" : "+100% take profit"} · ${a.historyDays || "?"} days of history${a.turnover ? ` · 24h turnover $${(a.turnover / 1e6).toFixed(1)}m` : ""}</div>
       <p>${trendBadge(a.status)} ${esc(a.statusDetail || a.reason || "No signal on the latest daily close.")}</p>
       ${a.preview ? `<p class="err small">⏳ ${esc(a.preview)}</p>` : ""}
       ${a.nextClose ? `<p class="small">Next daily close in <b data-close="${a.nextClose}">${countdown(a.nextClose)}</b>.</p>` : ""}
-      ${a.plan ? `<h3 class="group-title">Plan (original's rules)</h3><ul class="small">
+      ${a.plan ? `<h3 class="group-title">Plan</h3><ul class="small">
         <li>${a.fillOpen ? `Entry: today's daily open (11am Melbourne) = <b>${fp(a.fillOpen)}</b> — the price TradingView's Enter Long uses. Live price now ${fp(a.price)}.` : `Entry: market buy at the next daily open (≈ ${fp(a.plan.entry)})`}</li>
-        ${a.plan.tp ? `<li>Take profit: limit order at +100% ≈ <b>${fp(a.plan.tp)}</b> (always placed in the original)</li>` : `<li>Take profit: off — ride the trend until the 20-day closing-low exit</li>`}
-        <li>Exit: on a daily close below the 20-day closing low (now ${fp(a.exitLevel)}; it rises as the trend runs)</li>
+        ${a.plan.tp ? `<li>Take profit: limit order at +100% ≈ <b>${fp(a.plan.tp)}</b> (always placed in the original)</li>` : `<li>Take profit: off — ride the trend until price hits the 20-day low exit</li>`}
+        <li>Exit: stop order at the 20-day low (now ${fp(a.exitLevel)}; it rises as the trend runs). Closes the moment price hits it</li>
         <li class="muted">20% reference stop ≈ ${fp(a.plan.refStop)}: drawn only; the original didn't place it</li>
         <li class="muted">Original sizing: position = 5% of the account (500 USDT on 10,000)</li></ul>` : ""}
       ${a.trade ? `<h3 class="group-title">System position</h3><ul class="small">
         <li>Entered ${T.dateStr(a.trade.entryT)} at ${fp(a.trade.entry)} · ${a.trade.days} day(s) · now <span class="${a.trade.gain >= 0 ? "pass" : "fail"}">${pctS(a.trade.gain)}</span></li>
-        <li>${Number.isFinite(a.trade.tp) ? `Take profit ${fp(a.trade.tp)} · ` : "No take profit · "}exit on a close below ${fp(a.exitLevel)}</li>
+        <li>${Number.isFinite(a.trade.tp) ? `Take profit ${fp(a.trade.tp)} · ` : "No take profit · "}closes if price hits ${fp(a.exitLevel)}</li>
         <li class="muted">This is where the rules would be, replayed from ${T.dateStr(h.fromT)}. It isn't your own position.</li></ul>` : ""}
       <h3 class="group-title">Checks (latest daily close)</h3>
       <ul class="checks small">${(a.checks || []).map((c) => `<li><span class="${c.pass ? "pass" : "fail"}">${c.pass ? "✓" : "✗"}</span> ${esc(c.name)} — <span class="muted">${esc(c.detail)}</span></li>`).join("")}</ul>

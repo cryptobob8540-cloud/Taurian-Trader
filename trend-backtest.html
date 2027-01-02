@@ -79,7 +79,7 @@
     <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c2 5 6 8 10 8h6c4 0 8-3 10-8-1 6-4 10-8 11l-1 6c-1 3-3 4-5 4s-4-1-5-4l-1-6C7 16 4 12 3 6z" fill="#8b5cf6"/><circle cx="12.5" cy="18" r="1.3" fill="#22d3ee"/><circle cx="19.5" cy="18" r="1.3" fill="#22d3ee"/></svg>
     <span>TAURIAN <span class="accent">TRADER</span></span>
     <span class="tag">TREND BACKTEST</span>
-    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.13.6</span>
+    <span class="small muted" style="font-weight:400;letter-spacing:0">v0.14.0</span>
   </h1>
   <button id="runBtn" class="primary">Run backtest</button>
   <button id="stopBtn" hidden>Stop</button>
@@ -96,7 +96,7 @@
       <div class="field"><label for="minHistory">Skip a coin's first … days<span class="hint">Like the scanner's 365-day filter (0 = off)</span></label><input type="number" id="minHistory" step="30" min="0"></div>
       <div class="field"><label for="btcSma">Market filter<span class="hint">New trades only while BTC closes above its own average</span></label><select id="btcSma"><option value="0">Off</option><option value="50">BTC above its 50-day SMA</option><option value="100">BTC above its 100-day SMA</option><option value="200">BTC above its 200-day SMA</option></select></div>
       <div class="group-title">Costs</div>
-      <div class="field"><label for="takerPct">Taker fee %<span class="hint">Entries and 20-day-low exits (market, next open)</span></label><input type="number" id="takerPct" step="0.005" min="0"></div>
+      <div class="field"><label for="takerPct">Taker fee %<span class="hint">Entries (next open) and 20-day-low exits (stop order)</span></label><input type="number" id="takerPct" step="0.005" min="0"></div>
       <div class="field"><label for="makerPct">Maker fee %<span class="hint">+100% take profit (limit order)</span></label><input type="number" id="makerPct" step="0.005" min="0"></div>
       <div class="field"><label for="leverage">Leverage<span class="hint">A daily low past the liquidation price loses the whole margin</span></label><select id="leverage"><option value="1">1x (none)</option><option value="2">2x</option><option value="3">3x</option><option value="5">5x</option><option value="10">10x</option></select></div>
       <div class="field"><label for="mmrPct">Maintenance margin %<span class="hint">Bybit's is about 0.5% on most coins</span></label><input type="number" id="mmrPct" step="0.1" min="0"></div>
@@ -115,7 +115,7 @@
   </section>
   <section id="out">
     <div class="panel" id="intro">
-      <p style="margin-top:0"><b>Three exits, same entries.</b> <b>+100% TP</b> sells everything at +100% (the original strategy). <b>20-day low</b> never takes profit and rides until a close below the 20-day closing low. <b>Half + ride</b> sells half at +100% and lets the other half ride to the 20-day low.</p>
+      <p style="margin-top:0"><b>Three exits, same entries.</b> <b>+100% TP</b> sells everything at +100% (the original strategy). <b>20-day low</b> never takes profit and rides until price hits the 20-day low. <b>Half + ride</b> sells half at +100% and lets the other half ride to the 20-day low.</p>
       <p class="note">Each exit is also shown with its biggest 1 and 3 winners removed. If an exit only wins because of one or two monster pumps (like MAGMA), that line shows it. Downloading the full daily history of every coin takes a few minutes; keep this tab open while it runs.</p>
     </div>
     <div id="results"></div>

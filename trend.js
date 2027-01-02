@@ -7,10 +7,13 @@
  *   ENTRY  close > highest close of the previous 39 days (i.e. a 40-day closing high)
  *          AND close > 50-day simple moving average
  *          AND at least 9 days since the last exit filled
- *   EXIT   close < lowest close of the previous 19 days (a 20-day closing low)
- *          OR the +100% take-profit limit order fills
- *   Signals are judged on the daily close and filled at the next day's open.
- *   No in-market stop: the original rode through a >20% dip (Feb 2022). The 20% line is a reference only.
+ *   EXIT   price touches the 20-day low line (lowest close of the previous 19 days): a stop order resting there
+ *          OR price touches the +100% take profit: a limit order resting there
+ *   Entries are judged on the daily close and filled at the next day's open.
+ *   Exits happen the moment price hits the level (owner, 2 Jan 2027: "when price hits the TP or the Stoploss it need to
+ *   close the trade. ATM it waits for price to close beyond both"). CFG.touchExits = false gives the original's
+ *   close-then-next-open exit, which is what the BTC calibration test checks.
+ *   The 20% line is a reference only.
  */
 (function (root) {
   "use strict";
@@ -22,6 +25,7 @@
     cooldown: 9,     // days after an exit fills before a new entry signal counts
     tpPct: 100,      // null/0 = no take profit (v0.7.2 option): ride until the 20-day closing low
     minHistory: 365, // scanner filter: days of daily history a coin needs (v0.7.2)
+    touchExits: true, // v0.14.0: close on touch (see above)
     refStopPct: 20,  // drawn only, never placed (matches the original)
     watchPct: 5,     // "near a breakout": last close within this % of the breakout level
   };
@@ -34,6 +38,15 @@
   }
   function maxPrev(c, i, n) { let m = -Infinity; for (let k = Math.max(0, i - n); k < i; k++) if (c[k] > m) m = c[k]; return m; }
   function minPrev(c, i, n) { let m = Infinity; for (let k = Math.max(0, i - n); k < i; k++) if (c[k] < m) m = c[k]; return m; }
+
+  // Did this daily candle hit the stop line or the take profit, and at what price? A gap past a level fills at the open.
+  // When one candle hits both we can't see which came first, so the stop is assumed (the worse case).
+  function touchExit(b, stop, tp) {
+    if (b.o >= tp) return { tp: true, px: b.o };
+    if (b.l <= stop) return { tp: false, px: Math.min(b.o, stop) };
+    if (b.h >= tp) return { tp: true, px: tp };
+    return null;
+  }
 
   // Replays the strategy over closed daily candles (oldest first).
   // Returns every trade plus the state after the latest close, including orders waiting for the next open.
@@ -48,7 +61,10 @@
       pendExit = false;
       if (pendEntry && !pos) { pos = { entryIdx: i, entryT: b.t, entry: b.o, tp: cfg.tpPct ? b.o * (1 + cfg.tpPct / 100) : Infinity }; }
       pendEntry = false;
-      if (pos && i > pos.entryIdx) {
+      if (pos && cfg.touchExits) {
+        const x = touchExit(b, minPrev(c, i, cfg.exitLen), pos.tp);
+        if (x) closeTrade(i, x.px, x.tp ? "Take profit (+100%)" : "Exit (touched the 20-day low)");
+      } else if (pos && i > pos.entryIdx) {
         if (b.o >= pos.tp) closeTrade(i, b.o, "Take profit (+100%)");
         else if (b.h >= pos.tp) closeTrade(i, pos.tp, "Take profit (+100%)");
       }
@@ -99,6 +115,16 @@
       res.statusDetail = `The ${sigDay} daily close made a new 40-day closing high above the 50-day SMA. Original rule: buy at ${when}.`;
       const ep = live ? live.o : last.c;
       res.plan = { entry: ep, tp: cfg.tpPct ? ep * (1 + cfg.tpPct / 100) : null, refStop: ep * (1 - cfg.refStopPct / 100), note: live ? "Levels from today's open (the fill price)." : "Levels from today's close; the real fill is the next open." };
+      const hit = cfg.touchExits && live ? touchExit(live, r.exitLevel, res.plan.tp ?? Infinity) : null;
+      if (hit) res.preview = `Today's candle already hit the ${hit.tp ? "+100% take profit" : "20-day low exit"} at ${fmt(hit.px)}: this trade would already be closed.`;
+    } else if (r.pos && cfg.touchExits && live && touchExit(live, r.exitLevel, r.pos.tp)) {
+      const x = touchExit(live, r.exitLevel, r.pos.tp);
+      res.status = "Exit"; res.alert = true;
+      res.statusDetail = `Price hit the ${x.tp ? "+100% take profit" : "20-day low exit"} today: the trade is closed at ${fmt(x.px)}.`;
+    } else if (!r.pos && cfg.touchExits && r.daysSinceExit === 0) {
+      const x = r.trades[r.trades.length - 1];
+      res.status = "Exit"; res.alert = true;
+      res.statusDetail = `Price hit the ${x.why.startsWith("Take profit") ? "+100% take profit" : "20-day low exit"} on the ${sigDay} candle: the trade closed at ${fmt(x.exit)} (${((x.ret) * 100).toFixed(1)}%).`;
     } else if (r.pos && r.pendExit) {
       res.status = "Exit"; res.alert = true;
       res.statusDetail = `The ${sigDay} daily close fell to a new 20-day closing low. Original rule: sell at ${when}.`;
@@ -133,7 +159,7 @@
     // Forming-candle previews: never a confirmed signal.
     if (live && res.status === "Watch" && live.c > r.breakoutLevel)
       res.preview = `Live price ${fmt(live.c)} is above the breakout level ${fmt(r.breakoutLevel)}. Unconfirmed: it only counts if the daily candle closes above it.`;
-    if (live && res.status === "In trade" && live.c < r.exitLevel)
+    if (live && !cfg.touchExits && res.status === "In trade" && live.c < r.exitLevel)
       res.preview = `Live price ${fmt(live.c)} is below the exit level ${fmt(r.exitLevel)}. Unconfirmed: it only counts if the daily candle closes below it.`;
     if (live && res.trade && res.status === "In trade" && live.h >= res.trade.tp)
       res.preview = `Live high reached the +100% take-profit ${fmt(res.trade.tp)}: the limit order would have filled.`;
@@ -175,6 +201,6 @@
   function dateStr(t) { return new Date(t).toISOString().slice(0, 10); }
   function fmt(x) { if (!Number.isFinite(x)) return String(x); const a = Math.abs(x); return a >= 100 ? x.toFixed(2) : a >= 1 ? x.toFixed(4) : x.toPrecision(5); }
 
-  const API = { CFG, sma, replay, evaluate, chartData, sortResults, STATUS_ORDER, dateStr, fmt };
+  const API = { CFG, sma, touchExit, replay, evaluate, chartData, sortResults, STATUS_ORDER, dateStr, fmt };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.GPTrend = API;
 })(typeof window !== "undefined" ? window : globalThis);
