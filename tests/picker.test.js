@@ -26,6 +26,14 @@ ok("pulling back but not touching the zone yet is Watching", r.status === "Watch
   ok("4H making a higher high then a lower low invalidates the short", !r.status && /^4H structure/.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip })); }
 r = P.readTf("X", "1H", data(walk(fresh, ...Array.from({ length: 7 }, () => [[1, 0.5], [1, -0.4]]).flat())));
 ok("no new low for a long while is sideways, not a trend", !r.status && /sideways/i.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip }));
+// 0.3: the pullback came near the zone, never touched it and turned away: move up
+{ const st = walk(fresh, [3, 1.05], [3, -0.35]); r = P.readTf("X", "1H", data(st));
+  ok("a pullback that stalls short of the zone is moved up", !r.status && /stalled/.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip, z: r.setup })); }
+// still at its low, with the old low it broke between price and the zone
+{ const d = data(walk(flat(60), [8, -1.5], [8, 1.2], ...Array.from({ length: 10 }, () => [[1, 0.5], [1, -0.5]]).flat(), [6, 0.4], [7, -1], [4, 0.9], [12, -1.5])); r = P.readTf("X", "1H", d);
+  ok("the level it broke is found, and sits between price and the zone", r.status === "Watching" && r.level && r.level.price > r.price && r.level.price < r.zone[1] + r.trend.typ, JSON.stringify({ s: r.status, k: r.skip, l: r.level })); }
+{ const mkc = (sc, b) => ({ symbol: "S" + sc, best: { symbol: "S" + sc, tf: "1H", score: sc, rank: b, status: "Watching", wait: [] } });
+  ok("a coin moved up a timeframe keeps its place", P.shortlist([mkc(95, 95), mkc(88, 99)]).watching[0].symbol === "S88"); }
 // shorts and longs are judged the same way
 const up = fresh.map((x) => 400 - x), a = P.readTf("X", "1H", data(fresh)), b = P.readTf("X", "1H", data(up));
 ok("a mirrored long scores the same as the short", b.direction === "Long" && Math.abs(a.score - b.score) < 1e-6 && a.status === b.status, `${a.score} ${b.score}`);

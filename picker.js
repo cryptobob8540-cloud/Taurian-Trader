@@ -20,9 +20,13 @@
     staleAfter: 8,       // no new high/low for more than this many candles = gone sideways (owner, 2 Jan: KITE Daily, 16 candles).
                           // His graded Valids: 8 at most, and 5 at most on his 2 Jan watchlist
     sameClean: 3, readyEdge: 5, throughCost: 10, // choosing between one coin's timeframes (points)
+    carry: 80,            // a coin moved up a timeframe keeps its place only if the bigger timeframe is this good itself
     tinyNew: 0.5,         // after the zone was touched, a new high/low this small is not a new setup
     turnLook: 30,         // the turn is searched up to this many candles before the EMAs crossed
   };
+  // Pullback stalls (owner feedback for 0.3): it ran a while, came near the zone, and has turned away again.
+  const STALL = { run: 4, near: 1.25, turned: 3, newPush: 1 };
+  const STALLED = "The pullback stalled before a clean touch: look a timeframe up";
   const SIDEWAYS = "No new push for a while: going sideways";
   const clamp = (x) => Math.max(0, Math.min(1, x));
   const ramp = (x, lo, hi) => clamp((x - lo) / (hi - lo));
@@ -80,6 +84,35 @@
     return { score, parts, why, age, move, since, smooth, holds, steps, wicks, worst, push, level, typ, turnT: C[turn].t, topT: liveTop ? live.t : C[top].t };
   }
 
+  // Did the pullback stall on this timeframe? L is the long view, t the trend read.
+  function stalled(L, t) {
+    const a10 = G.ema(L.map((b) => b.c), 10), n = L.length - 1;
+    const run = (from, to) => { // candles after the high at `from`, up to `to`
+      let at = from + 1, best = Infinity; // at: the deepest candle of the pullback; best: the closest it got to the 10 EMA
+      for (let i = from + 1; i <= to; i++) { if (L[i].l < L[at].l) at = i; best = Math.min(best, (L[i].l - a10[i]) / t.typ); }
+      return { len: to - from, best, at };
+    };
+    const top = L.findIndex((b) => b.t === t.topT); if (top < 1) return false;
+    const now = run(top, n), turnedAway = (x, to) => x.len >= STALL.run && x.best > 0 && x.best <= STALL.near && to - x.at >= STALL.turned;
+    if (turnedAway(now, n)) return true;
+    // it turned away and has only just poked to a new high: still the same stalled pullback
+    if (n - top > 1) return false;
+    let prev = -1; for (let i = top - 1; i >= Math.max(0, top - 12); i--) if (prev < 0 || L[i].h > L[prev].h) prev = i;
+    if (prev < 0 || L[top].h - L[prev].h > STALL.newPush * t.typ) return false;
+    return turnedAway(run(prev, top), top);
+  }
+
+  // The level this move broke: the nearest old swing high now under price, on the higher timeframes (owner feedback for 0.3).
+  function brokenLevel(frames, price, far, typ, turnT) {
+    let best = null;
+    for (const f of frames) for (const s of f.sw) {
+      if (s.type !== "H" || f.bars[s.i].t >= turnT) continue;
+      if (s.p >= price - 0.5 * typ || s.p < far - typ) continue;
+      if (!best || s.p > best.p) best = { p: s.p, tf: f.tf };
+    }
+    return best;
+  }
+
   // ---------- 3. Where is the setup, and does it pass the checklist? ----------
   const GONE = new Set(["Left the zone", "Broken", "Dropped", "Sideways"]);
   function readSetup(L, B, X, swE) {
@@ -93,6 +126,13 @@
       if (h > 0 && prev && L[h].h > prev.p && L[h].h - prev.p < CFG.tinyNew * swE.typ && L.slice(prev.i + 1, h).some((b, j) => b.l <= e10[prev.i + 1 + j])) gone = "Left the zone";
     }
     const get = (r, name) => r.checks.find((c) => c.name.startsWith(name));
+    // a wick into the zone with price still hovering beside it hasn't left yet (owner feedback for 0.3: wait for it
+    // to come further into the zone so the stop fits)
+    let hover = false;
+    if (gone === "Left the zone" && st.stage === "Left the zone") {
+      const a10 = G.ema(L.map((b) => b.c), 10), n = L.length - 1, touch = [0, 1, 2].filter((k) => L[n - k].l <= a10[n - k]);
+      if (touch.length && away <= 0.75 && ![0, 1, 2, 3, 4, 5].some((k) => L[n - k].closed && L[n - k].c < a10[n - k])) { gone = null; hover = true; }
+    }
     const tb = G.trendCheck(B, { backup: true }), tx = X ? G.trendCheck(X, { context: true }) : null;
     const order = (bars) => { const c = bars.filter((b) => b.closed).map((b) => b.c); if (c.length < 20) return null; return G.ema(c, 10)[c.length - 1] > G.ema(c, 20)[c.length - 1]; };
     const diverged = (r) => /^Divergent/.test(get(r, "MACD")?.detail || "");
@@ -104,7 +144,10 @@
       backupStructure: !!get(tb, "Structure")?.pass,
       context: !tx || !!tx.pass,
     };
-    return { stage: st.stage, gone, away, near: st.near, far: st.far, pass };
+    // "no higher high yet" is a trend still to be confirmed; a broken swing is one that failed
+    const cs = tx && get(tx, "Structure");
+    const unconfirmed = !pass.context && !!cs && !cs.pass && /^No (higher high|lower low)/.test(cs.detail);
+    return { stage: st.stage, gone, hover, unconfirmed, swB: tb.sw, swX: tx && tx.sw, away, near: st.near, far: st.far, pass };
   }
 
   // One coin on one timeframe.
@@ -122,25 +165,31 @@
     if (t.why) return { ...out, skip: t.why };
     const te = G.trendCheck(L, { minPull: 3 });
     if (!te.typ) return { ...out, skip: "Not enough history" };
-    const s = readSetup(L, M(G.barsFor(p.backup, data.native, data.now)), M(G.barsFor(p.context, data.native, data.now)), te);
+    const B = M(G.barsFor(p.backup, data.native, data.now)), X = M(G.barsFor(p.context, data.native, data.now));
+    const { swB, swX, ...s } = readSetup(L, B, X, te);
     out.setup = s;
+    const lv = brokenLevel([{ tf: p.backup, bars: B, sw: swB || [] }, { tf: p.context, bars: X, sw: swX || [] }], L[L.length - 1].c, s.far, te.typ, t.turnT);
+    if (lv) out.level = { price: Math.abs(lv.p), tf: lv.tf };
     out.price = raw[raw.length - 1].c; out.zone = long ? [s.near, s.far] : [-s.near, -s.far];
     // entry candle: the last closed candle is small, in the zone and closed the trend's way, and isn't broken yet
     const k = L.length - 1, e = L[k].closed ? L[k] : L[k - 1], cl = L.map((b) => b.c), a10 = G.ema(cl, 10), ei = L.indexOf(e);
     out.entryCandle = e.l <= a10[ei] && e.c > e.o && e.h - e.l <= te.typ && (e === L[k] || L[k].h <= e.h);
     out.nextClose = raw[raw.length - 1].t + G.TF[tf].ms;
     if (s.gone) return { ...out, skip: s.gone === "Left the zone" ? "Already set up and left the zone" : s.gone === "Sideways" ? "Drifting sideways around the zone" : "Went through the zone" };
-    if (!s.pass.context) return { ...out, skip: `${p.context} structure doesn't agree` };
+    if (stalled(L, t)) return { ...out, skip: STALLED };
+    if (!s.pass.context && !s.unconfirmed) return { ...out, skip: `${p.context} structure doesn't agree` };
     if (!s.pass.backupStructure) return { ...out, skip: `${p.backup} structure doesn't agree` };
     if (!s.pass.macd) return { ...out, skip: "MACD diverges" };
     const wait = [];
-    if (s.stage !== "In the zone" && s.stage !== "Through the zone") wait.push("waiting for the pullback");
+    if (s.hover) wait.push("only wicked into the zone: waiting for price to come further in");
+    else if (s.stage !== "In the zone" && s.stage !== "Through the zone") wait.push(lv ? `waiting for the pullback, the level it broke is ${+out.level.price.toPrecision(4)}` : "waiting for the pullback");
+    if (s.unconfirmed) wait.push(`${p.context} trend not confirmed yet`);
     if (!s.pass.backupMacd) wait.push(`${p.backup} MACD diverges`);
     if (!s.pass.backupOrder) wait.push(`${p.backup} averages not in order yet`);
     if (s.stage === "Through the zone") wait.push("live candle is through the zone");
     out.status = wait.length ? "Watching" : "Ready"; out.wait = wait;
     // the higher timeframes disagreeing makes it a worse trade, not just a later one
-    out.score = Math.max(0, t.score - (s.pass.backupOrder ? 0 : 8) - (s.pass.backupMacd ? 0 : 8));
+    out.score = Math.max(0, t.score - (s.pass.backupOrder ? 0 : 8) - (s.pass.backupMacd ? 0 : 8) - (s.unconfirmed ? 15 : 0));
     return out;
   }
 
@@ -156,13 +205,18 @@
     // (owner, 2 Jan, CFG: "i move up TFs and see if its valid").
     const val = (r) => r.score + (r.status === "Ready" ? CFG.readyEdge : 0) - (r.setup.stage === "Through the zone" ? CFG.throughCost : 0);
     const top = Math.max(...ok.map(val)), best = ok.find((r) => val(r) >= top - CFG.sameClean) || null; // ok runs small → big
+    // Moved up because the smaller timeframe stalled: it is the same trend, so the coin keeps its place on the list. Its own score is still the one shown.
+    if (best) {
+      best.rank = best.score;
+      for (const r of all) if (r.skip === STALLED && r.direction === best.direction && G.TF[r.tf].ms * 2 === G.TF[best.tf].ms) { best.movedFrom = r.tf; if (best.score >= CFG.carry) best.rank = Math.max(best.rank, r.score); }
+    }
     return { symbol, all, best };
   }
 
   // ---------- 4. The list ----------
   // Ranked on trend quality alone. Being close to the zone never lifts a coin up the list.
   function shortlist(coins) {
-    const ranked = coins.map((c) => c.best).filter((b) => b && b.score >= CFG.floor).sort((a, b) => b.score - a.score || (b.turnover || 0) - (a.turnover || 0));
+    const ranked = coins.map((c) => c.best).filter((b) => b && b.score >= CFG.floor).sort((a, b) => (b.rank ?? b.score) - (a.rank ?? a.score) || (b.turnover || 0) - (a.turnover || 0));
     const shown = ranked.slice(0, CFG.maxShown);
     return { ready: shown.filter((r) => r.status === "Ready"), watching: shown.filter((r) => r.status === "Watching"), good: ranked.length, ranked };
   }

@@ -86,6 +86,7 @@
     const t = r.trend, bits = [];
     bits.push(t.steps <= 1 ? "New trend, first pullback" : `${t.steps} pushes ${r.direction === "Long" ? "up" : "down"}`);
     bits.push(t.smooth >= 0.45 ? "very direct move" : t.smooth >= 0.25 ? "steady move" : "choppier move");
+    if (r.movedFrom) bits.push(`moved up, the ${r.movedFrom} pullback stalled`);
     if (t.level) bits.push("cleared older levels");
     return bits.join(", ");
   }
@@ -113,9 +114,9 @@
       <p>${esc(verdict)}</p><canvas id="cv" role="img" aria-label="${esc(name(sym))} ${r.tf} candles with the cradle zone and MACD line"></canvas>
       <div class="tw"><table><thead><tr><th>Timeframe</th><th>Way</th><th>Trend</th><th>Where it's at</th></tr></thead><tbody>${all.map((x) => `<tr class="${x.tf === r.tf ? "on" : ""}"><td><button class="link" data-tf="${x.tf}">${x.tf}</button></td><td>${x.direction || "–"}</td><td>${x.trend ? Math.round(x.score) : "–"}</td><td>${esc(x.status ? (x.status === "Ready" ? "Ready" : "Watching: " + x.wait.join("; ")) : x.skip)}</td></tr>`).join("")}</tbody></table></div>`;
     $("detail").querySelectorAll("[data-tf]").forEach((b) => b.addEventListener("click", () => show(sym, b.dataset.tf)));
-    S.draw = () => draw(G.barsFor(r.tf, parsed(coin).native, coin.now)); S.draw();
+    S.draw = () => draw(G.barsFor(r.tf, parsed(coin).native, coin.now), r.level?.price); S.draw();
   }
-  function draw(bars) {
+  function draw(bars, level) {
     const cv = $("cv"); if (!cv) return;
     const W = cv.clientWidth, H = cv.clientHeight, d = window.devicePixelRatio || 1, x = cv.getContext("2d"); cv.width = W * d; cv.height = H * d; x.scale(d, d); x.clearRect(0, 0, W, H);
     const cl = bars.map((b) => b.c), a = G.ema(cl, 10), b2 = G.ema(cl, 20), m = G.macdLine(cl), N = Math.min(bars.length, W < 500 ? 70 : 120), s = bars.length - N, V = bars.slice(s), pw = (W - 8) / (N + 4), ph = H * 0.76;
@@ -124,6 +125,7 @@
     const css = getComputedStyle(document.documentElement), col = (n) => css.getPropertyValue(n).trim();
     for (let i = 1; i < N; i++) { const k = s + i; if (!Number.isFinite(b2[k - 1])) continue; x.fillStyle = a[k] > b2[k] ? "rgba(52,232,172,.22)" : "rgba(255,71,133,.22)"; x.beginPath(); x.moveTo(X(i - 1), Y(a[k - 1])); x.lineTo(X(i), Y(a[k])); x.lineTo(X(i), Y(b2[k])); x.lineTo(X(i - 1), Y(b2[k - 1])); x.fill(); }
     V.forEach((b, i) => { x.fillStyle = x.strokeStyle = b.c >= b.o ? col("--green") : col("--red"); x.beginPath(); x.moveTo(X(i), Y(b.h)); x.lineTo(X(i), Y(b.l)); x.stroke(); x.fillRect(X(i) - pw * 0.35, Math.min(Y(b.o), Y(b.c)), Math.max(1, pw * 0.7), Math.max(1, Math.abs(Y(b.o) - Y(b.c)))); });
+    if (level && level < hi && level > lo) { x.strokeStyle = x.fillStyle = col("--muted") || "#999"; x.setLineDash([5, 4]); x.beginPath(); x.moveTo(0, Y(level)); x.lineTo(W, Y(level)); x.stroke(); x.setLineDash([]); x.font = "11px sans-serif"; x.fillText("level it broke " + +level.toPrecision(4), 6, Y(level) - 4); }
     const mv = m.slice(s), f = mv.filter(Number.isFinite); if (!f.length) return;
     const mh = Math.max(...f, 0), ml = Math.min(...f, 0), MY = (v) => ph + 8 + (H - ph - 16) * (mh - v) / (mh - ml || 1);
     x.strokeStyle = col("--line"); x.beginPath(); x.moveTo(0, MY(0)); x.lineTo(W, MY(0)); x.stroke();
