@@ -12,21 +12,22 @@
 
   const CFG = {
     tfs: ["30m", "1H", "2H", "3H", "4H", "6H", "8H", "12H", "16H", "Daily", "2D"],
-    floor: 65,            // below this the trend isn't good enough to show at all (0–100)
+    floor: 60,            // below this the trend isn't good enough to show at all (0–100)
     maxShown: 8,          // never more than this many coins on the list
     minMove: 5,           // the move since the turn must be at least this many typical candles
     minAge: 5,            // EMAs in order for at least this many closed candles
     minPull: 1.5,         // a dip counts as a pullback from this size (typical candles)
     staleAfter: 8,       // no new high/low for more than this many candles = gone sideways (owner, 2 Jan: KITE Daily, 16 candles).
                           // His graded Valids: 8 at most, and 5 at most on his 2 Jan watchlist
-    sameClean: 3, readyEdge: 5, throughCost: 10, // choosing between one coin's timeframes (points)
-    carry: 80,            // a coin moved up a timeframe keeps its place only if the bigger timeframe is this good itself
+    sameClean: 6, cleanPick: 20, readyEdge: 5, throughCost: 10, // choosing between one coin's timeframes (points)
+    carry: 80,            // a coin moved up a timeframe gets that credit only if the bigger timeframe is this good itself
     tinyNew: 0.5,         // after the zone was touched, a new high/low this small is not a new setup
     turnLook: 30,         // the turn is searched up to this many candles before the EMAs crossed
   };
   // Pullback stalls (owner feedback for 0.3): it ran a while, came near the zone, and has turned away again.
   const STALL = { run: 4, near: 1.25, turned: 3, newPush: 1 };
   const STALLED = "The pullback stalled before a clean touch: look a timeframe up";
+  const HUGGING = "Running alongside the averages, no clear pullback: look a timeframe up";
   const SIDEWAYS = "No new push for a while: going sideways";
   const clamp = (x) => Math.max(0, Math.min(1, x));
   const ramp = (x, lo, hi) => clamp((x - lo) / (hi - lo));
@@ -79,9 +80,38 @@
       push: 10 * ramp(push, 0.5, 2.5),
       tidy: 15 * (0.5 * (1 - ramp(wicks, 0.4, 0.65)) + 0.5 * (1 - ramp(worst, 1.5, 4))),
     };
-    const score = Object.values(parts).reduce((a, b) => a + b, 0);
+    const shape = Object.values(parts).reduce((a, b) => a + b, 0);
+    const match = matching(C, turn, typ);
     const why = move < CFG.minMove ? "The move is too small" : since > CFG.staleAfter ? SIDEWAYS : null;
-    return { score, parts, why, age, move, since, smooth, holds, steps, wicks, worst, push, level, typ, turnT: C[turn].t, topT: liveTop ? live.t : C[top].t };
+    // matching candle colours are 30% of the score (owner feedback for 0.4: what "cleaner" means)
+    return { score: 0.7 * shape + 30 * ramp(match, 0.6, 0.9), shape, match, parts, why, age, move, since, smooth, holds, steps, wicks, worst, push, level, typ, turnT: C[turn].t, topT: liveTop ? live.t : C[top].t };
+  }
+
+  // Matching colours: on each leg since the turn, the share of candle body that goes the leg's way. A clean leg is one
+  // colour; a jagged one is mixed (owner feedback for 0.4). A leg ends when price comes back 2 typical candles.
+  function matching(C, turn, typ) {
+    const legs = [], n = C.length - 1; let dir = 1, st = turn, ext = turn;
+    for (let i = turn + 1; i <= n; i++) {
+      const on = dir > 0 ? C[i].h >= C[ext].h : C[i].l <= C[ext].l, back = dir > 0 ? C[ext].h - C[i].l : C[i].h - C[ext].l;
+      if (on) ext = i; else if (back >= 2 * typ) { legs.push([dir, st, ext]); st = ext; ext = i; dir = -dir; }
+    }
+    legs.push([dir, st, ext]);
+    let sum = 0, len = 0;
+    for (const [d, a, b] of legs) {
+      if (b <= a) continue;
+      let good = 0, all = 0;
+      for (let i = a + 1; i <= b; i++) { const body = C[i].c - C[i].o, big = Math.abs(body) >= 0.1 * (C[i].h - C[i].l); all += Math.abs(body); if (big && Math.sign(body) === d) good += Math.abs(body); }
+      sum += (all ? good / all : 1) * (b - a); len += b - a;
+    }
+    return len ? sum / len : 0.5;
+  }
+
+  // Price runs alongside the averages: they caught up with it, it didn't pull back to them (owner feedback for 0.4).
+  function hugging(L, t) {
+    const a10 = G.ema(L.map((b) => b.c), 10), n = L.length - 1, top = L.findIndex((b) => b.t === t.topT);
+    if (top < 1 || n - top < 5 || (L[n].l - a10[n]) / t.typ > 1.25) return false;
+    const price = L[top].h - Math.min(L[n].c, L[n].o), averages = a10[n] - a10[top];
+    return averages > 0 && price / (price + averages) < 0.4;
   }
 
   // Did the pullback stall on this timeframe? L is the long view, t the trend read.
@@ -176,6 +206,7 @@
     out.entryCandle = e.l <= a10[ei] && e.c > e.o && e.h - e.l <= te.typ && (e === L[k] || L[k].h <= e.h);
     out.nextClose = raw[raw.length - 1].t + G.TF[tf].ms;
     if (s.gone) return { ...out, skip: s.gone === "Left the zone" ? "Already set up and left the zone" : s.gone === "Sideways" ? "Drifting sideways around the zone" : "Went through the zone" };
+    if (hugging(L, t)) return { ...out, skip: HUGGING };
     if (stalled(L, t)) return { ...out, skip: STALLED };
     if (!s.pass.context && !s.unconfirmed) return { ...out, skip: `${p.context} structure doesn't agree` };
     if (!s.pass.backupStructure) return { ...out, skip: `${p.backup} structure doesn't agree` };
@@ -203,12 +234,12 @@
     // Within a few points the trends are equally clean: then the timeframe that is ready wins, and after that the
     // smaller one. If price has gone through the zone on a small timeframe, the setup moves up to a bigger one
     // (owner, 2 Jan, CFG: "i move up TFs and see if its valid").
-    const val = (r) => r.score + (r.status === "Ready" ? CFG.readyEdge : 0) - (r.setup.stage === "Through the zone" ? CFG.throughCost : 0);
+    const val = (r) => r.score - r.trend.score + r.trend.shape + CFG.cleanPick * r.trend.match + (r.status === "Ready" ? CFG.readyEdge : 0) - (r.setup.stage === "Through the zone" ? CFG.throughCost : 0);
     const top = Math.max(...ok.map(val)), best = ok.find((r) => val(r) >= top - CFG.sameClean) || null; // ok runs small → big
-    // Moved up because the smaller timeframe stalled: it is the same trend, so the coin keeps its place on the list. Its own score is still the one shown.
+    // Moved up because the smaller timeframe stalled: it is the same trend, so half its score there counts towards its place on the list. Its own score is still the one shown.
     if (best) {
       best.rank = best.score;
-      for (const r of all) if (r.skip === STALLED && r.direction === best.direction && G.TF[r.tf].ms * 2 === G.TF[best.tf].ms) { best.movedFrom = r.tf; if (best.score >= CFG.carry) best.rank = Math.max(best.rank, r.score); }
+      for (const r of all) if ((r.skip === STALLED || r.skip === HUGGING) && r.direction === best.direction && G.TF[r.tf].ms * 2 === G.TF[best.tf].ms) { best.movedFrom = r.tf; if (best.score >= CFG.carry) best.rank = Math.max(best.rank, (best.score + r.score) / 2); }
     }
     return { symbol, all, best };
   }

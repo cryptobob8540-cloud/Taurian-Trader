@@ -85,8 +85,8 @@
   function reason(r) {
     const t = r.trend, bits = [];
     bits.push(t.steps <= 1 ? "New trend, first pullback" : `${t.steps} pushes ${r.direction === "Long" ? "up" : "down"}`);
-    bits.push(t.smooth >= 0.45 ? "very direct move" : t.smooth >= 0.25 ? "steady move" : "choppier move");
-    if (r.movedFrom) bits.push(`moved up, the ${r.movedFrom} pullback stalled`);
+    bits.push(t.match >= 0.82 ? "clean candles" : t.match >= 0.7 ? "fairly clean candles" : "jagged candles");
+    if (r.movedFrom) bits.push(`moved up, the ${r.movedFrom} pullback wasn't clean`);
     if (t.level) bits.push("cleared older levels");
     return bits.join(", ");
   }

@@ -34,6 +34,11 @@ ok("no new low for a long while is sideways, not a trend", !r.status && /sideway
   ok("the level it broke is found, and sits between price and the zone", r.status === "Watching" && r.level && r.level.price > r.price && r.level.price < r.zone[1] + r.trend.typ, JSON.stringify({ s: r.status, k: r.skip, l: r.level })); }
 { const mkc = (sc, b) => ({ symbol: "S" + sc, best: { symbol: "S" + sc, tf: "1H", score: sc, rank: b, status: "Watching", wait: [] } });
   ok("a coin moved up a timeframe keeps its place", P.shortlist([mkc(95, 95), mkc(88, 99)]).watching[0].symbol === "S88"); }
+// 0.4: jagged candles make a trend worse; price drifting along the averages isn't a pullback
+{ const base = walk(flat(120), [7, -1], [4, 0.9], [12, -1.5]), jag = base.map((x, i) => (i > 120 && i % 2 ? x + 1.9 : x)), a = P.readTf("X", "1H", data(base)), b = P.readTf("X", "1H", data(jag));
+  ok("matching colours beat mixed colours", a.trend.match > b.trend.match + 0.05 && a.score > b.score, `${a.trend.match} ${b.trend?.match}`); }
+r = P.readTf("X", "1H", data(walk(fresh, ...Array.from({ length: 3 }, () => [[1, 0.35], [1, -0.25]]).flat())));
+ok("running alongside the averages is not a pullback", !r.status && /alongside/.test(r.skip || ""), JSON.stringify({ s: r.status, k: r.skip }));
 // shorts and longs are judged the same way
 const up = fresh.map((x) => 400 - x), a = P.readTf("X", "1H", data(fresh)), b = P.readTf("X", "1H", data(up));
 ok("a mirrored long scores the same as the short", b.direction === "Long" && Math.abs(a.score - b.score) < 1e-6 && a.status === b.status, `${a.score} ${b.score}`);
